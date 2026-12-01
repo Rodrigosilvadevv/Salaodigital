@@ -1012,6 +1012,10 @@ const AdminDashboard = () => {
   const [allAppointments, setAllAppointments] = useState([]);
   const [supportMessages, setSupportMessages] = useState([]);
   const [pushRequests, setPushRequests] = useState([]);
+  const [chatMsgs, setChatMsgs] = useState([]);
+  const [admSearch, setAdmSearch] = useState('');
+  const [admStatus, setAdmStatus] = useState('all');
+  const [admChat, setAdmChat] = useState(null);
   const [adminSettings, setAdminSettings] = useState({});
   const [dataLoading, setDataLoading] = useState(false);
   const [tagInputs, setTagInputs] = useState({});
@@ -1041,6 +1045,22 @@ const AdminDashboard = () => {
       if (prRes.data) setPushRequests(prRes.data);
       if (setRes.data) setAdminSettings(Object.fromEntries(setRes.data.map(r => [r.key, r.value])));
       if (pRes.error) console.error('profiles:', pRes.error.message);
+      // Conversas profissional ↔ cliente
+      try { const cRes = await supabase.from('chat_messages').select('*').order('created_at', { ascending: false }).limit(2000); if (cRes.data) setChatMsgs(cRes.data); } catch (_) {}
+      // Se o banco bloqueou a leitura direta (RLS), usa a função segura do admin
+      if (pRes.error || !(pRes.data || []).length || aRes.error) {
+        try {
+          const cred = JSON.parse(sessionStorage.getItem('sd_admin_cred') || 'null');
+          if (cred?.u) {
+            const { data, error } = await supabase.rpc('admin_get_all', { p_user: cred.u, p_pass: cred.p });
+            if (!error && data) {
+              setAllProfiles(data.profiles || []); setAllAppointments(data.appointments || []);
+              if (data.support_messages) setSupportMessages(data.support_messages);
+              if (data.chat_messages) setChatMsgs(data.chat_messages);
+            }
+          }
+        } catch (_) {}
+      }
       if (prRes.error) console.warn('push_requests (rode o SQL admin_push.sql):', prRes.error.message);
     } catch (e) { console.error(e); }
     setDataLoading(false);
@@ -1258,7 +1278,19 @@ const AdminDashboard = () => {
     { id: 'push', label: 'Notificações', icon: <Bell size={16}/> },
     { id: 'support', label: 'Suporte', icon: <MessageSquare size={16}/> },
     { id: 'professionals', label: 'Profissionais', icon: <Tag size={16}/> },
+    { id: 'appointments', label: 'Agendamentos', icon: <CalendarDays size={16}/> },
+    { id: 'clients', label: 'Clientes', icon: <User size={16}/> },
+    { id: 'chats', label: 'Conversas', icon: <MessageCircle size={16}/> },
   ];
+  const nameOf=(id)=>allProfiles.find(p=>String(p.id)===String(id))?.name;
+  const q=admSearch.trim().toLowerCase();
+  const filteredApps=allAppointments.filter(a=>(admStatus==='all'||a.status===admStatus)&&(!q||[a.client_name,a.service_name,a.phone,nameOf(a.barber_id)].some(v=>String(v||'').toLowerCase().includes(q))));
+  const filteredClients=clients.filter(c=>!q||[c.name,c.phone,c.email].some(v=>String(v||'').toLowerCase().includes(q)));
+  const chatPairs=Object.values(chatMsgs.reduce((m,c)=>{ const k=c.barber_id+'|'+c.client_id; if(!m[k]) m[k]={key:k,barber_id:c.barber_id,client_id:c.client_id,barber:c.barber_name||nameOf(c.barber_id)||'Profissional',client:c.client_name||nameOf(c.client_id)||'Cliente',msgs:[]}; m[k].msgs.push(c); return m; },{})).map(p=>({...p,msgs:p.msgs.sort((a,b)=>a.created_at.localeCompare(b.created_at))})).sort((a,b)=>b.msgs[b.msgs.length-1].created_at.localeCompare(a.msgs[a.msgs.length-1].created_at));
+  const setAppStatus=async(id,status)=>{ const {error}=await supabase.from('appointments').update({status}).eq('id',id); if(error) alert('Erro: '+error.message); else setAllAppointments(prev=>prev.map(a=>a.id===id?{...a,status}:a)); };
+  const statusLabel={pending:'Pendente',confirmed:'Confirmado',rejected:'Recusado',cancelled:'Cancelado',completed:'Concluído'};
+  const searchBox=(ph)=>(<input value={admSearch} onChange={e=>setAdmSearch(e.target.value)} placeholder={ph} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-white outline-none focus:border-blue-500"/>);
+
 
   const badgeFor = (id) => id === 'support' ? unreadSupport : id === 'push' ? pendingPush : 0;
 
@@ -1544,6 +1576,85 @@ const AdminDashboard = () => {
         {activeSection === 'support' && <AdminSupport />}
 
         {/* ── PROFESSIONALS ── */}
+        {/* ── AGENDAMENTOS ── */}
+        {activeSection === 'appointments'&&(
+          <div className="space-y-4">
+            <h2 className="text-lg font-black text-white flex items-center gap-2"><CalendarDays size={20} className="text-blue-400"/> Todos os Agendamentos ({filteredApps.length})</h2>
+            {searchBox('Buscar cliente, serviço, telefone ou profissional...')}
+            <div className="flex gap-2 overflow-x-auto">
+              {['all','pending','confirmed','rejected','cancelled'].map(st=>(
+                <button key={st} onClick={()=>setAdmStatus(st)} className={`flex-shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-bold ${admStatus===st?'bg-blue-600 text-white':'bg-slate-800 text-slate-400'}`}>{st==='all'?'Todos':statusLabel[st]}</button>
+              ))}
+            </div>
+            {filteredApps.length===0?<p className="text-slate-400 text-sm text-center py-8">Nenhum agendamento.</p>:
+            <div className="space-y-2">{filteredApps.slice(0,300).map(a=>(
+              <div key={a.id} className="bg-slate-900 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center gap-3">
+                <div className="flex-1 min-w-[180px]">
+                  <p className="text-sm font-bold text-white">{a.client_name||'Cliente'} <span className="text-slate-500 font-normal">· {a.phone||'—'}</span></p>
+                  <p className="text-[11px] text-slate-400">{a.service_name||'Serviço'} com <span className="text-blue-300">{nameOf(a.barber_id)||'Profissional'}</span></p>
+                  <p className="text-[11px] text-slate-500">{a.date?.split('-').reverse().join('/')} às {a.time} · R$ {Number(a.price||0).toFixed(2)}</p>
+                </div>
+                <span className={`text-[10px] font-black px-2 py-1 rounded-lg ${a.status==='confirmed'?'bg-green-900/50 text-green-300':a.status==='pending'?'bg-orange-900/50 text-orange-300':'bg-red-900/40 text-red-300'}`}>{statusLabel[a.status]||a.status}</span>
+                <div className="flex gap-1">
+                  {a.status!=='confirmed'&&<button onClick={()=>setAppStatus(a.id,'confirmed')} className="p-2 bg-green-700/40 text-green-300 rounded-lg"><Check size={14}/></button>}
+                  {a.status!=='rejected'&&<button onClick={()=>setAppStatus(a.id,'rejected')} className="p-2 bg-red-700/40 text-red-300 rounded-lg"><X size={14}/></button>}
+                </div>
+              </div>
+            ))}</div>}
+          </div>
+        )}
+
+        {/* ── CLIENTES ── */}
+        {activeSection === 'clients'&&(
+          <div className="space-y-4">
+            <h2 className="text-lg font-black text-white flex items-center gap-2"><User size={20} className="text-amber-400"/> Clientes ({filteredClients.length})</h2>
+            {searchBox('Buscar por nome, telefone ou e-mail...')}
+            <div className="space-y-2">{filteredClients.map(c=>{
+              const apps=allAppointments.filter(a=>String(a.client_id)===String(c.id));
+              const spent=apps.filter(a=>a.status==='confirmed').reduce((s,a)=>s+(Number(a.price)||0),0);
+              return (
+                <div key={c.id} className="bg-slate-900 border border-slate-800 rounded-xl p-3 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-slate-800 overflow-hidden flex items-center justify-center flex-shrink-0">{c.avatar_url?<img src={c.avatar_url} alt="" className="w-full h-full object-cover"/>:<User size={16} className="text-slate-500"/>}</div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-white truncate">{c.name||'Sem nome'}</p>
+                    <p className="text-[11px] text-slate-400 truncate">{c.phone||c.email||'—'}</p>
+                    <p className="text-[10px] text-slate-500">{apps.length} agendamentos · R$ {spent.toFixed(2)} gastos{c.created_at?` · desde ${new Date(c.created_at).toLocaleDateString('pt-BR')}`:''}</p>
+                  </div>
+                  {c.phone&&<a href={`https://wa.me/55${String(c.phone).replace(/\D/g,'')}`} target="_blank" rel="noreferrer" className="p-2 bg-green-700/40 text-green-300 rounded-lg"><MessageCircle size={14}/></a>}
+                  <button onClick={()=>handleDeleteProfile(c.id,c.name)} className="p-2 bg-red-700/30 text-red-300 rounded-lg"><Trash2 size={14}/></button>
+                </div>
+              );
+            })}</div>
+          </div>
+        )}
+
+        {/* ── CONVERSAS ── */}
+        {activeSection === 'chats'&&(
+          <div className="space-y-4">
+            <h2 className="text-lg font-black text-white flex items-center gap-2"><MessageCircle size={20} className="text-green-400"/> Conversas Profissional ↔ Cliente ({chatPairs.length})</h2>
+            {admChat?(()=>{ const pair=chatPairs.find(p=>p.key===admChat); if(!pair) return null; return (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+                <button onClick={()=>setAdmChat(null)} className="text-slate-400 text-xs font-bold mb-3 flex items-center gap-1"><ArrowLeft size={14}/> Voltar</button>
+                <p className="text-sm font-black text-white mb-3">{pair.barber} ↔ {pair.client}</p>
+                <div className="space-y-2 max-h-[60vh] overflow-y-auto">{pair.msgs.map(m=>(
+                  <div key={m.id} className={`flex ${m.sender_role==='barber'?'justify-start':'justify-end'}`}>
+                    <div className={`max-w-[80%] px-3 py-2 rounded-xl text-sm ${m.sender_role==='barber'?'bg-slate-800 text-white':'bg-blue-700 text-white'}`}>
+                      <p className="text-[9px] font-bold opacity-60">{m.sender_role==='barber'?pair.barber:pair.client}</p>
+                      <p className="whitespace-pre-wrap break-words">{m.message}</p>
+                      <p className="text-[9px] opacity-50 text-right">{fmtChatTime(m.created_at)}</p>
+                    </div>
+                  </div>
+                ))}</div>
+              </div>); })():
+            chatPairs.length===0?<p className="text-slate-400 text-sm text-center py-8">Nenhuma conversa ainda.</p>:
+            <div className="space-y-2">{chatPairs.map(p=>{ const last=p.msgs[p.msgs.length-1]; return (
+              <button key={p.key} onClick={()=>setAdmChat(p.key)} className="w-full text-left bg-slate-900 border border-slate-800 rounded-xl p-3">
+                <div className="flex justify-between gap-2"><p className="text-sm font-bold text-white truncate">{p.barber} ↔ {p.client}</p><span className="text-[10px] text-slate-500 flex-shrink-0">{fmtChatTime(last.created_at)}</span></div>
+                <p className="text-[11px] text-slate-400 truncate">{p.msgs.length} mensagens · {last.message}</p>
+              </button>); })}</div>}
+          </div>
+        )}
+
         {activeSection === 'professionals' && (
           <div className="space-y-5">
             <h2 className="text-lg font-black text-white flex items-center gap-2"><Tag size={20} className="text-purple-400"/> Gestão de Profissionais</h2>
@@ -2609,6 +2720,9 @@ const BarberOnboarding = ({ user, onComplete, onSkip, supabase: sb }) => {
   const [configCalMonth, setConfigCalMonth] = useState(today.getMonth());
 
   const [isVisible, setIsVisible] = useState(user.is_visible || false);
+  const [bio, setBio] = useState(user.bio || '');
+  const [phone, setPhone] = useState(user.phone || '');
+  const [autoConfirm, setAutoConfirm] = useState(user.auto_confirm_loyal !== false);
 
   const filteredTimeSlots = duration === '1h' ? GLOBAL_TIME_SLOTS.filter(s => s.endsWith(':00')) : GLOBAL_TIME_SLOTS;
   const daysInConfigMonth = getDaysInMonth(configCalYear, configCalMonth);
@@ -2674,6 +2788,7 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
     );
   };
 
+  const setServicePrice = (id, price) => setSelectedServices(prev => prev.map(s => s.id === id ? { ...s, price: price === '' ? '' : Number(price) } : s));
   const toggleService = (id, defaultPrice) => {
     const exists = selectedServices.find(s => s.id === id);
     if (exists) {
@@ -2748,10 +2863,23 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
         work_photos: workPhotos,
         available_slots: availableSlots,
         is_visible: isVisible,
+        bio: (bio || '').slice(0, 15),
+        phone: phone || user.phone || null,
+        auto_confirm_loyal: autoConfirm,
         onboarding_done: true,
         slug,
       };
-      await sb.from('profiles').update(updateData).eq('id', user.id);
+      updateData.my_services = (updateData.my_services || []).map(s => ({ ...s, price: Number(s.price) || 0 }));
+      // Salva; se alguma coluna não existir no banco, tira ela e tenta de novo (para não perder o resto)
+      let payload = { ...updateData };
+      for (let i = 0; i < 6; i++) {
+        const { error } = await sb.from('profiles').update(payload).eq('id', user.id);
+        if (!error) break;
+        const m = /column "?([a-z_]+)"? .*does not exist|Could not find the '([a-z_]+)' column/i.exec(error.message || '');
+        const col = m && (m[1] || m[2]);
+        if (col && col in payload) { delete payload[col]; continue; }
+        throw error;
+      }
       onComplete({ ...user, ...updateData });
     } catch (e) {
       alert('Erro ao salvar: ' + e.message);
@@ -2807,6 +2935,16 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
               className={`w-full flex items-center justify-center gap-2 py-4 rounded-2xl font-bold text-sm border-2 transition-all active:scale-95 ${capturedLocation?.lat ? 'bg-green-50 border-green-500 text-green-700' : 'bg-blue-50 border-blue-200 text-blue-600 hover:border-blue-400'}`}>
               <MapPin size={18}/>{capturedLocation?.lat ? '✓ Localização capturada!' : 'Capturar Minha Localização'}
             </button>
+            <div>
+              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1">WhatsApp para clientes</label>
+              <input type="tel" value={phone} onChange={e => setPhone(applyPhoneMask(e.target.value))} placeholder="(41) 99999-9999"
+                className="w-full bg-white border-2 border-slate-200 rounded-2xl px-4 py-4 font-medium outline-none focus:border-blue-500"/>
+            </div>
+            <div>
+              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex justify-between mb-1"><span>Frase curta (bio)</span><span>{bio.length}/15</span></label>
+              <input type="text" maxLength={15} value={bio} onChange={e => setBio(e.target.value)} placeholder="Ex: Especialista em fade"
+                className="w-full bg-white border-2 border-slate-200 rounded-2xl px-4 py-4 font-medium outline-none focus:border-blue-500"/>
+            </div>
           </div>
         )}
 
@@ -2815,7 +2953,7 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
             <div className="w-14 h-14 bg-purple-100 rounded-2xl flex items-center justify-center mb-2"><Scissors size={28} className="text-purple-600"/></div>
             <div>
               <h2 className="text-2xl font-black text-slate-900 mb-1">Quais serviços você oferece?</h2>
-              <p className="text-sm text-slate-500">Selecione os serviços. Ajuste os preços depois.</p>
+              <p className="text-sm text-slate-500">Selecione os serviços e ajuste o seu preço em cada um.</p>
             </div>
             {MASTER_SERVICES.map(s => {
               const isActive = selectedServices.some(sv => sv.id === s.id);
@@ -2831,8 +2969,18 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
                       <p className={`text-[10px] ${isActive ? 'text-slate-300' : 'text-slate-400'}`}>R$ {s.defaultPrice} · {s.duration}</p>
                     </div>
                   </div>
-                  <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${isActive ? 'bg-green-400 border-green-400' : 'border-slate-300'}`}>
-                    {isActive && <Check size={12} className="text-white"/>}
+                  <div className="flex items-center gap-2">
+                    {isActive && (
+                      <span onClick={e => e.stopPropagation()} className="flex items-center bg-white/15 rounded-xl px-2">
+                        <span className="text-[11px] font-bold">R$</span>
+                        <input type="number" inputMode="decimal" value={selectedServices.find(sv => sv.id === s.id)?.price ?? ''}
+                          onChange={e => setServicePrice(s.id, e.target.value)}
+                          className="w-16 bg-transparent text-white font-black outline-none px-1 py-1"/>
+                      </span>
+                    )}
+                    <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${isActive ? 'bg-green-400 border-green-400' : 'border-slate-300'}`}>
+                      {isActive && <Check size={12} className="text-white"/>}
+                    </div>
                   </div>
                 </button>
               );
@@ -3028,6 +3176,17 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
               <div onClick={() => setIsVisible(v => !v)}
                 className={`w-12 h-6 rounded-full p-1 cursor-pointer transition-colors flex-shrink-0 ${isVisible ? 'bg-green-500' : 'bg-slate-300'}`}>
                 <div className={`w-4 h-4 bg-white rounded-full transition-transform ${isVisible ? 'translate-x-6' : 'translate-x-0'}`}/>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-4 border border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-slate-900 text-sm">Confirmar clientes fiéis automaticamente</h3>
+                <p className="text-[10px] text-slate-400 mt-0.5">Quem já foi atendido {LOYAL_DEFAULT_VISITS}+ vezes não precisa esperar sua confirmação.</p>
+              </div>
+              <div onClick={() => setAutoConfirm(v => !v)}
+                className={`w-12 h-6 rounded-full p-1 cursor-pointer transition-colors flex-shrink-0 ${autoConfirm ? 'bg-green-500' : 'bg-slate-300'}`}>
+                <div className={`w-4 h-4 bg-white rounded-full transition-transform ${autoConfirm ? 'translate-x-6' : 'translate-x-0'}`}/>
               </div>
             </div>
 
@@ -3430,7 +3589,8 @@ const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
       const startIdx = GLOBAL_TIME_SLOTS.indexOf(selectedTime);
       const blocks = GLOBAL_TIME_SLOTS.slice(startIdx, startIdx + slotsNeeded);
       // [AJUSTE 4] liga o agendamento ao cliente logado (é isso que conta as moedas)
-      const base = { date:selectedDate, barber_id:barber.id, client_id:(clientUser&&!clientUser.isGuest)?clientUser.id:null, client_name:clientName.trim(), phone:clientPhone.trim(), status:'pending' };
+      const autoStatus = await getAutoStatus(barber, (clientUser&&!clientUser.isGuest)?clientUser.id:null, clientPhone.trim());
+      const base = { date:selectedDate, barber_id:barber.id, client_id:(clientUser&&!clientUser.isGuest)?clientUser.id:null, client_name:clientName.trim(), phone:clientPhone.trim(), status:autoStatus };
       const rows = blocks.map((t,i)=>({
         ...base,
         time: t,
@@ -4040,7 +4200,9 @@ const ClientSubscriptionCard = ({ sub, barber, isDark, onOpenPro }) => {
 // ─── CLIENT APP ───────────────────────────────────────────────────────────────
 const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onUpdateStatus, MASTER_SERVICES: MS, isDark, onToggleDark }) => {
   const emptyBooking = { service: null, barber: null, price: null, date: null, time: null };
-  const [view, setView] = useState('home'); // home | search | wallet | history | booking | success | profile
+  const [view, setView] = useState('home'); // home | search | wallet | history | booking | success | profile | chats
+  const [chatWith, setChatWith] = useState(null);
+  const [unreadClientChats, reloadClientUnread] = useUnreadChats(user?.id, 'client', !!user?.isGuest);
   const [step, setStep] = useState(1);
   const [bookingData, setBookingData] = useState(emptyBooking);
   const [userCoords, setUserCoords] = useState(null);
@@ -4228,6 +4390,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
       if (!bookingData.date || !bookingData.time) { alert("Por favor, selecione o dia e o horário antes de confirmar."); return; }
       const payload = { date: bookingData.date, time: bookingData.time, barber_id: bookingData.barber?.id, client_id: user?.id, client_name: user?.name || "Cliente", phone: user?.phone || "Sem telefone", service_name: bookingData.service?.name || "Serviço", price: Number(bookingData.price) || 0, status: 'pending' };
       if (!payload.barber_id) { alert("Erro: profissional não encontrado."); return; }
+      if (payload.status === 'pending') payload.status = await getAutoStatus(bookingData.barber, user?.id, user?.phone);
       const { error } = await supabase.from('appointments').insert([payload]);
       if (error) throw error;
       // Novo horário salvo → agora sim cancela o antigo (se era um reagendamento)
@@ -4242,6 +4405,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
   };
 
   // ───────────── PERFIL DO PROFISSIONAL (a página do link, dentro do app) ─────────────
+  if (chatWith) return <ChatWindow role="client" barberId={chatWith.id} clientId={user.id} barberName={chatWith.name} clientName={user?.name} otherAvatar={chatWith.avatar_url} isGuest={!!user?.isGuest} onClose={() => { setChatWith(null); reloadClientUnread(); }}/>;
   if (view === 'profile' && profileBarber) {
     return (
       <div className="relative">
@@ -4277,11 +4441,11 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
   }
 
   const firstName = ((user?.name || '').split(' ')[0]) || 'Cliente';
-  const showNav = ['home', 'search', 'wallet', 'history'].includes(view);
+  const showNav = ['home', 'search', 'wallet', 'history', 'chats'].includes(view);
   const stepTitles = ['Escolha o serviço', 'Escolha o profissional', 'Data e hora'];
-  const navTabs = ['home', 'search', 'wallet', 'history'];
-  const navLabels = { home: 'Início', search: 'Buscar', wallet: 'Moedas', history: 'Agenda' };
-  const navIcons = { home: Home, search: Search, wallet: Gift, history: Calendar };
+  const navTabs = ['home', 'search', 'chats', 'wallet', 'history'];
+  const navLabels = { home: 'Início', search: 'Buscar', chats: 'Chat', wallet: 'Moedas', history: 'Agenda' };
+  const navIcons = { home: Home, search: Search, chats: MessageCircle, wallet: Gift, history: Calendar };
 
   // Linha de profissional (busca)
   const renderProRow = (b, i) => (
@@ -4639,6 +4803,10 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                           <button onClick={() => openProfile(professional, 'history')}
                             className="flex-1 py-2.5 bg-slate-100 text-slate-600 rounded-xl text-[10px] font-black uppercase tracking-tight flex items-center justify-center gap-1 active:scale-95 transition-all"><User size={12} /> Ver perfil</button>
                         )}
+                        {professional && !user?.isGuest && (
+                          <button onClick={() => setChatWith(professional)}
+                            className="flex-1 py-2.5 bg-green-50 text-green-600 rounded-xl text-[10px] font-black uppercase tracking-tight flex items-center justify-center gap-1 active:scale-95 transition-all"><MessageCircle size={12}/> Conversar</button>
+                        )}
                         {canReschedule && (
                           <button onClick={() => startReschedule(app, professional)}
                             className="flex-1 py-2.5 bg-blue-50 text-blue-600 rounded-xl text-[10px] font-black uppercase tracking-tight flex items-center justify-center gap-1 active:scale-95 transition-all"><CalendarDays size={12} /> Reagendar</button>
@@ -4650,6 +4818,10 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
               </div>
             )}
           </div>
+        )}
+
+        {view === 'chats' && (
+          <ChatInbox role="client" me={user} isGuest={!!user?.isGuest} people={(barbers || []).filter(b => b.is_visible)} onUnreadChange={reloadClientUnread}/>
         )}
 
         {/* ══════════ AGENDAMENTO (PASSOS) ══════════ */}
@@ -4839,7 +5011,281 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
 
       {showNav && (
         <BottomNavBar activeTab={view} setActiveTab={setView} tabs={navTabs} tabLabels={navLabels} tabIcons={navIcons}
-          badges={{ history: myApps.filter(a => a.status === 'pending').length }} />
+          badges={{ history: myApps.filter(a => a.status === 'pending').length, chats: unreadClientChats }} />
+      )}
+    </div>
+  );
+};
+
+
+// ─── CLIENTE FIEL: confirmação automática ────────────────────────────────────
+// Se o profissional deixou ativo (padrão = ativo) e o cliente já tem N atendimentos
+// confirmados/concluídos com ele, o novo agendamento já nasce confirmado.
+const LOYAL_DEFAULT_VISITS = 3;
+const getAutoStatus = async (barber, clientId, phone) => {
+  try {
+    if (!barber || barber.auto_confirm_loyal === false) return 'pending';
+    const min = Number(barber.loyal_min_visits) || LOYAL_DEFAULT_VISITS;
+    const digits = String(phone || '').replace(/\D/g, '');
+    let q = supabase.from('appointments').select('id,client_id,phone,service_name')
+      .eq('barber_id', barber.id).in('status', ['confirmed', 'completed']);
+    const ors = [];
+    if (clientId) ors.push(`client_id.eq.${clientId}`);
+    if (digits.length >= 8) ors.push(`phone.eq.${phone}`);
+    if (!ors.length) return 'pending';
+    q = q.or(ors.join(','));
+    const { data, error } = await q.limit(200);
+    if (error) return 'pending';
+    const visits = (data || []).filter(a => !String(a.service_name || '').includes('(continuação)')).length;
+    return visits >= min ? 'confirmed' : 'pending';
+  } catch (_) { return 'pending'; }
+};
+
+// ─── CHAT PROFISSIONAL ↔ CLIENTE ──────────────────────────────────────────────
+// Tabela: chat_messages (ver supabase/chat_e_admin.sql)
+const fmtChatTime = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso), now = new Date();
+  const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === now.toDateString() ? hm : `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hm}`;
+};
+
+const useUnreadChats = (myId, role, disabled) => {
+  const [count, setCount] = useState(0);
+  const load = useCallback(async () => {
+    if (!myId || disabled) return;
+    const col = role === 'barber' ? 'barber_id' : 'client_id';
+    const { count: c, error } = await supabase.from('chat_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq(col, myId).neq('sender_role', role).is('read_at', null);
+    if (!error) setCount(c || 0);
+  }, [myId, role, disabled]);
+  useEffect(() => {
+    if (!myId || disabled) return;
+    load();
+    const col = role === 'barber' ? 'barber_id' : 'client_id';
+    const ch = supabase.channel(`unread-${role}-${myId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages', filter: `${col}=eq.${myId}` }, load)
+      .subscribe();
+    return () => { supabase.removeChannel(ch); };
+  }, [myId, role, disabled, load]);
+  return [count, load];
+};
+
+const ChatWindow = ({ role, barberId, clientId, barberName, clientName, otherAvatar, onClose, isGuest }) => {
+  const [messages, setMessages] = useState([]);
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const endRef = useRef(null);
+  const otherName = role === 'barber' ? (clientName || 'Cliente') : (barberName || 'Profissional');
+
+  const markRead = useCallback(async () => {
+    if (isGuest) return;
+    await supabase.from('chat_messages').update({ read_at: new Date().toISOString() })
+      .eq('barber_id', barberId).eq('client_id', clientId).neq('sender_role', role).is('read_at', null);
+  }, [barberId, clientId, role, isGuest]);
+
+  const load = useCallback(async () => {
+    const { data, error: e } = await supabase.from('chat_messages').select('*')
+      .eq('barber_id', barberId).eq('client_id', clientId).order('created_at', { ascending: true }).limit(500);
+    if (e) setError('Não foi possível carregar a conversa. (' + e.message + ')');
+    else { setMessages(data || []); setError(''); }
+    setLoading(false);
+    markRead();
+  }, [barberId, clientId, markRead]);
+
+  useEffect(() => {
+    if (isGuest) { setLoading(false); return; }
+    load();
+    const ch = supabase.channel(`chat-${barberId}-${clientId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: `barber_id=eq.${barberId}` }, (p) => {
+        if (String(p.new.client_id) !== String(clientId)) return;
+        setMessages(prev => prev.some(m => m.id === p.new.id) ? prev : [...prev, p.new]);
+        if (p.new.sender_role !== role) markRead();
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'chat_messages', filter: `barber_id=eq.${barberId}` }, (p) => {
+        if (String(p.new.client_id) !== String(clientId)) return;
+        setMessages(prev => prev.map(m => m.id === p.new.id ? p.new : m));
+      })
+      .subscribe();
+    const poll = setInterval(load, 5000); // segurança caso o realtime esteja desligado
+    return () => { supabase.removeChannel(ch); clearInterval(poll); };
+  }, [barberId, clientId, role, isGuest, load, markRead]);
+
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages.length]);
+
+  // trava o scroll do fundo enquanto o chat está aberto
+  useEffect(() => { const o = document.body.style.overflow; document.body.style.overflow = 'hidden'; return () => { document.body.style.overflow = o; }; }, []);
+
+  const send = async () => {
+    const msg = text.trim();
+    if (!msg || sending) return;
+    if (!barberId || !clientId) { alert('Não foi possível identificar a conversa. Saia e entre novamente.'); return; }
+    if (isGuest) { alert('Crie sua conta para enviar mensagens.'); return; }
+    setSending(true);
+    const { data, error: e } = await supabase.from('chat_messages').insert([{
+      barber_id: String(barberId), client_id: String(clientId), sender_role: role, message: msg,
+      barber_name: barberName || null, client_name: clientName || null,
+    }]).select().single();
+    setSending(false);
+    if (e) { alert('Erro ao enviar: ' + e.message); return; }
+    setText('');
+    if (data) setMessages(prev => prev.some(m => m.id === data.id) ? prev : [...prev, data]);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[400] bg-white flex flex-col" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      <div className="flex items-center gap-3 p-4 border-b border-slate-100 bg-white">
+        <button onClick={onClose} className="p-2 -ml-2 rounded-full text-slate-500 active:scale-95"><ArrowLeft size={20}/></button>
+        <div className="w-10 h-10 rounded-full bg-slate-100 overflow-hidden flex items-center justify-center flex-shrink-0">
+          {otherAvatar ? <img src={otherAvatar} alt="" className="w-full h-full object-cover"/> : <User size={18} className="text-slate-400"/>}
+        </div>
+        <div className="min-w-0">
+          <p className="font-black text-slate-900 text-sm truncate">{otherName}</p>
+          <p className="text-[10px] text-slate-400 font-bold uppercase">{role === 'barber' ? 'Cliente' : 'Profissional'}</p>
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-2 bg-slate-50">
+        {loading && <div className="flex justify-center py-10"><Loader2 size={22} className="animate-spin text-slate-400"/></div>}
+        {error && <div className="p-3 bg-red-50 border border-red-100 text-red-600 text-xs font-bold rounded-xl">{error}</div>}
+        {!loading && !error && messages.length === 0 && (
+          <div className="text-center py-12 text-slate-400 text-sm">
+            <MessageCircle size={32} className="mx-auto mb-3 text-slate-300"/>
+            {isGuest ? 'Faça login para conversar.' : `Envie uma mensagem para ${otherName}.`}
+          </div>
+        )}
+        {messages.map(m => {
+          const mine = m.sender_role === role;
+          return (
+            <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+              <div className={`max-w-[80%] px-3.5 py-2 rounded-2xl shadow-sm ${mine ? 'bg-blue-600 text-white rounded-br-md' : 'bg-white text-slate-900 border border-slate-100 rounded-bl-md'}`}>
+                <p className="text-sm whitespace-pre-wrap break-words">{m.message}</p>
+                <p className={`text-[9px] mt-1 text-right ${mine ? 'text-blue-100' : 'text-slate-400'}`}>
+                  {fmtChatTime(m.created_at)}{mine && (m.read_at ? ' ✓✓' : ' ✓')}
+                </p>
+              </div>
+            </div>
+          );
+        })}
+        <div ref={endRef}/>
+      </div>
+      <div className="p-3 border-t border-slate-100 bg-white flex items-end gap-2" style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' }}>
+        <textarea value={text} onChange={e => setText(e.target.value)} rows={1} placeholder="Digite sua mensagem..."
+          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+          className="flex-1 resize-none bg-slate-50 border border-slate-200 rounded-2xl px-4 py-2.5 outline-none focus:border-blue-400 max-h-32"/>
+        <button onClick={send} disabled={!text.trim() || sending}
+          className="w-11 h-11 rounded-full bg-blue-600 text-white flex items-center justify-center disabled:opacity-40 active:scale-95 flex-shrink-0">
+          {sending ? <Loader2 size={18} className="animate-spin"/> : <Send size={18}/>}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// Lista de conversas (serve para profissional e cliente)
+const ChatInbox = ({ role, me, isGuest, people = [], onUnreadChange }) => {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState(null);
+  const myCol = role === 'barber' ? 'barber_id' : 'client_id';
+  const otherCol = role === 'barber' ? 'client_id' : 'barber_id';
+
+  const load = useCallback(async () => {
+    if (!me?.id || isGuest) { setLoading(false); return; }
+    const { data, error: e } = await supabase.from('chat_messages').select('*')
+      .eq(myCol, me.id).order('created_at', { ascending: false }).limit(1000);
+    if (e) { setError(e.message); setLoading(false); return; }
+    const map = {};
+    (data || []).forEach(m => {
+      const k = String(m[otherCol]);
+      if (!map[k]) map[k] = { otherId: m[otherCol], last: m, unread: 0, clientName: m.client_name, barberName: m.barber_name };
+      if (m.sender_role !== role && !m.read_at) map[k].unread++;
+      if (!map[k].clientName && m.client_name) map[k].clientName = m.client_name;
+      if (!map[k].barberName && m.barber_name) map[k].barberName = m.barber_name;
+    });
+    setRows(Object.values(map));
+    setError(''); setLoading(false);
+  }, [me?.id, isGuest, myCol, otherCol, role]);
+
+  useEffect(() => {
+    load();
+    if (!me?.id || isGuest) return;
+    const ch = supabase.channel(`inbox-${role}-${me.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages', filter: `${myCol}=eq.${me.id}` }, load)
+      .subscribe();
+    return () => { supabase.removeChannel(ch); };
+  }, [load, me?.id, isGuest, role, myCol]);
+
+  const personOf = (id) => people.find(p => String(p.id) === String(id));
+  const startable = role === 'client'
+    ? people.filter(p => p.is_visible !== false && !rows.some(r => String(r.otherId) === String(p.id)))
+    : [];
+
+  if (open) {
+    const p = personOf(open.otherId);
+    return (
+      <ChatWindow role={role} isGuest={isGuest}
+        barberId={role === 'barber' ? me.id : open.otherId}
+        clientId={role === 'barber' ? open.otherId : me.id}
+        barberName={role === 'barber' ? me.name : (p?.name || open.barberName)}
+        clientName={role === 'barber' ? (p?.name || open.clientName) : me.name}
+        otherAvatar={p?.avatar_url}
+        onClose={() => { setOpen(null); load(); onUnreadChange && onUnreadChange(); }}/>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <h3 className="font-black text-slate-900 text-lg flex items-center gap-2"><MessageCircle size={20} className="text-blue-600"/> Mensagens</h3>
+      {isGuest && <div className="p-4 bg-amber-50 border border-amber-100 rounded-2xl text-amber-700 text-xs font-bold">No modo demonstração o chat fica desativado.</div>}
+      {error && <div className="p-3 bg-red-50 border border-red-100 text-red-600 text-xs font-bold rounded-xl">Erro ao carregar conversas: {error}. Verifique se a tabela chat_messages foi criada no Supabase.</div>}
+      {loading && <div className="flex justify-center py-8"><Loader2 size={22} className="animate-spin text-slate-400"/></div>}
+      {!loading && !error && !isGuest && rows.length === 0 && (
+        <div className="p-10 text-center border-2 border-dashed border-slate-200 rounded-2xl text-slate-400 text-sm">
+          {role === 'barber' ? 'Nenhuma conversa ainda. Quando um cliente te mandar mensagem, ela aparece aqui.' : 'Nenhuma conversa ainda. Escolha um profissional abaixo para começar.'}
+        </div>
+      )}
+      {rows.map(r => {
+        const p = personOf(r.otherId);
+        const name = p?.name || (role === 'barber' ? r.clientName : r.barberName) || (role === 'barber' ? 'Cliente' : 'Profissional');
+        return (
+          <button key={String(r.otherId)} onClick={() => setOpen(r)}
+            className="w-full bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-3 text-left active:scale-[0.99] transition-all">
+            <div className="w-11 h-11 rounded-full bg-slate-100 overflow-hidden flex items-center justify-center flex-shrink-0">
+              {p?.avatar_url ? <img src={p.avatar_url} alt="" className="w-full h-full object-cover"/> : <User size={18} className="text-slate-400"/>}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex justify-between gap-2">
+                <p className="font-bold text-slate-900 text-sm truncate">{name}</p>
+                <span className="text-[9px] text-slate-400 font-bold flex-shrink-0">{fmtChatTime(r.last.created_at)}</span>
+              </div>
+              <p className={`text-xs truncate ${r.unread ? 'text-slate-900 font-bold' : 'text-slate-500'}`}>
+                {r.last.sender_role === role ? 'Você: ' : ''}{r.last.message}
+              </p>
+            </div>
+            {r.unread > 0 && <span className="bg-blue-600 text-white text-[10px] font-black min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center">{r.unread}</span>}
+          </button>
+        );
+      })}
+      {!isGuest && startable.length > 0 && (
+        <div className="pt-4">
+          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 ml-1">Iniciar nova conversa</p>
+          <div className="space-y-2">
+            {startable.map(p => (
+              <button key={p.id} onClick={() => setOpen({ otherId: p.id, barberName: p.name })}
+                className="w-full bg-white p-3 rounded-2xl border border-slate-100 flex items-center gap-3 text-left active:scale-[0.99]">
+                <div className="w-10 h-10 rounded-full bg-slate-100 overflow-hidden flex items-center justify-center flex-shrink-0">
+                  {p.avatar_url ? <img src={p.avatar_url} alt="" className="w-full h-full object-cover"/> : <User size={16} className="text-slate-400"/>}
+                </div>
+                <p className="flex-1 font-bold text-slate-900 text-sm truncate">{p.name || 'Profissional'}</p>
+                <MessageCircle size={18} className="text-green-600"/>
+              </button>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -6269,6 +6715,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
 
   const effectiveUser = isGuestBarber ? guestBarberState : user;
   const effectiveOnUpdateProfile = isGuestBarber ? setGuestBarberState : onUpdateProfile;
+  const [unreadChats, reloadUnreadChats] = useUnreadChats(effectiveUser?.id, 'barber', isGuestBarber);
   useEffect(() => {
     if (user?.id && !isGuestBarber && !user?.isGuest) setupPushNotifications(user.id);
   }, [user?.id, isGuestBarber]);
@@ -6737,9 +7184,9 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
   };
 
   const rating = getBarberRating(effectiveUser);
-  const tabs = ['home', 'reports', 'shop', 'config'];
-  const tabLabels = { home: 'Agenda', reports: 'Relatórios', shop: 'Loja', config: 'Ajustes' };
-  const tabIcons = { home: Calendar, reports: BarChart2, shop: Tag, config: Settings };
+  const tabs = ['home', 'chat', 'reports', 'shop', 'config'];
+  const tabLabels = { home: 'Agenda', chat: 'Chat', reports: 'Relatórios', shop: 'Loja', config: 'Ajustes' };
+  const tabIcons = { home: Calendar, chat: MessageCircle, reports: BarChart2, shop: Tag, config: Settings };
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24 font-sans">
@@ -7395,6 +7842,34 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
         {/* ══════════════════════════ CONFIG TAB ════════════════════════════ */}
         {activeTab === 'config' && (
           <div className="space-y-6">
+          {/* Cliente fiel: confirmação automática */}
+          <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h3 className="font-bold text-slate-900">Confirmar clientes fiéis automaticamente</h3>
+                <p className="text-[11px] text-slate-500 mt-1">Quem já foi atendido {Number(effectiveUser?.loyal_min_visits)||LOYAL_DEFAULT_VISITS} vezes ou mais tem o próximo agendamento confirmado sem você precisar tocar em "Confirmar".</p>
+              </div>
+              <div onClick={async()=>{
+                  const next = effectiveUser?.auto_confirm_loyal === false;
+                  effectiveOnUpdateProfile({ ...effectiveUser, auto_confirm_loyal: next });
+                  if (!isGuestBarber) { const {error}=await sb.from('profiles').update({auto_confirm_loyal:next}).eq('id',effectiveUser.id); if (error) alert('Não foi possível salvar: '+error.message+'\nRode o arquivo supabase/chat_e_admin.sql no Supabase.'); }
+                }}
+                className={`w-12 h-6 rounded-full p-1 cursor-pointer transition-colors flex-shrink-0 ${effectiveUser?.auto_confirm_loyal !== false ? 'bg-green-500' : 'bg-slate-300'}`}>
+                <div className={`w-4 h-4 bg-white rounded-full transition-transform ${effectiveUser?.auto_confirm_loyal !== false ? 'translate-x-6' : 'translate-x-0'}`}/>
+              </div>
+            </div>
+            {effectiveUser?.auto_confirm_loyal !== false && (
+              <div className="mt-4 flex items-center gap-2">
+                <span className="text-[11px] text-slate-500 font-bold">Mínimo de atendimentos:</span>
+                {[2,3,4,5].map(n=>(
+                  <button key={n} onClick={async()=>{ effectiveOnUpdateProfile({ ...effectiveUser, loyal_min_visits:n }); if (!isGuestBarber) await sb.from('profiles').update({loyal_min_visits:n}).eq('id',effectiveUser.id); }}
+                    className={`w-9 h-9 rounded-xl text-xs font-black ${(Number(effectiveUser?.loyal_min_visits)||LOYAL_DEFAULT_VISITS)===n?'bg-slate-900 text-white':'bg-slate-100 text-slate-500'}`}>{n}</button>
+                ))}
+              </div>
+            )}
+          </section>
+
+
             {/* Atalho para gestão de serviços */}
             <button onClick={() => setActiveTab('services')}
               className="w-full flex items-center justify-between p-4 bg-white rounded-2xl border border-slate-100 shadow-sm active:scale-95 transition-all">
@@ -7892,6 +8367,13 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
           </div>
         )}
 
+        {/* ══════════════════════════ CHAT COM CLIENTES ══════════════════════════ */}
+        {activeTab === 'chat' && (
+          <div className="p-4 max-w-md mx-auto">
+            <ChatInbox role="barber" me={effectiveUser} isGuest={isGuestBarber} onUnreadChange={reloadUnreadChats}/>
+          </div>
+        )}
+
         {/* ══════════════════════════ SHOP/BAR TAB ══════════════════════════ */}
         {activeTab === 'shop' && (
           <ShopBarSection
@@ -7912,6 +8394,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
         tabs={tabs}
         tabLabels={tabLabels}
         tabIcons={tabIcons}
+        badges={{ chat: unreadChats }}
       />
     </div>
   );

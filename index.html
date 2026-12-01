@@ -2,7 +2,7 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 
     <!-- ═══ SEO: o que aparece na pesquisa do Google ═══ -->
     <title>Salão Digital | Agendamento Online para Salões e Barbearias</title>
@@ -68,6 +68,16 @@
         background-color: #0f172a;
         overscroll-behavior-y: contain;
       }
+      /* Só rola na vertical: nada de zoom nem página escorregando para os lados */
+      html, body, #root { max-width: 100%; overflow-x: hidden; overscroll-behavior-x: none; }
+      html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+      *, *::before, *::after { touch-action: manipulation; }
+      .overflow-x-auto, .overflow-x-auto * { touch-action: pan-x pan-y; }
+      img, video { max-width: 100%; }
+      /* Campos com fonte < 16px fazem o celular dar zoom ao digitar */
+      @media (pointer: coarse), (max-width: 1024px) {
+        input, textarea, select, [contenteditable] { font-size: 16px !important; }
+      }
     </style>
   </head>
   <body>
@@ -75,6 +85,19 @@
     <script type="module" src="/src/main.jsx"></script>
 
     <script>
+      // Bloqueia zoom por pinça (iOS ignora user-scalable=no)
+      document.addEventListener('gesturestart', function (e) { e.preventDefault(); }, { passive: false });
+      document.addEventListener('touchmove', function (e) { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+      // Se o navegador aproximar ao focar um campo, volta a escala ao sair dele
+      (function () {
+        var vp = document.querySelector('meta[name=viewport]');
+        var base = vp.getAttribute('content');
+        document.addEventListener('focusout', function () {
+          vp.setAttribute('content', base + ', shrink-to-fit=no');
+          setTimeout(function () { vp.setAttribute('content', base); }, 50);
+        });
+      })();
+
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('/sw.js')
