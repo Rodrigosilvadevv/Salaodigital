@@ -85,3 +85,22 @@ alter table public.profiles add column if not exists work_photos       jsonb   d
 alter table public.profiles add column if not exists onboarding_done   boolean default false;
 alter table public.profiles add column if not exists slug              text;
 
+-- 4) ASSINATURAS MENSAIS DE CLIENTES ---------------------------------------
+create table if not exists public.client_subscriptions (
+  id                 bigint generated always as identity primary key,
+  barber_id          text not null,
+  client_id          text,
+  client_name        text not null,
+  client_phone       text,
+  plan_name          text default 'Plano mensal',
+  services_per_month int  not null default 4,
+  price              numeric default 0,
+  active             boolean not null default true,
+  created_at         timestamptz not null default now()
+);
+create index if not exists client_subs_barber_idx on public.client_subscriptions (barber_id);
+alter table public.client_subscriptions enable row level security;
+drop policy if exists subs_all on public.client_subscriptions;
+create policy subs_all on public.client_subscriptions for all using (true) with check (true);
+alter table public.appointments add column if not exists subscription_id bigint;
+create index if not exists appointments_sub_idx on public.appointments (subscription_id);

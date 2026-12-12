@@ -117,8 +117,8 @@ const injectDarkModeCSS = (isDark) => {
     [data-theme="dark"] .text-slate-900{color:#f1f5f9!important}
     [data-theme="dark"] .text-slate-800{color:#e2e8f0!important}
     [data-theme="dark"] .text-slate-700{color:#cbd5e1!important}
-    [data-theme="dark"] .text-slate-600{color:#94a3b8!important}
-    [data-theme="dark"] .text-slate-500{color:#64748b!important}
+    [data-theme="dark"] .text-slate-600{color:#c3cede!important}
+    [data-theme="dark"] .text-slate-500{color:#aab8cb!important}
     [data-theme="dark"] .border-slate-100{border-color:#334155!important}
     [data-theme="dark"] .border-slate-200{border-color:#334155!important}
     [data-theme="dark"] .shadow-sm{box-shadow:0 1px 3px rgba(0,0,0,0.5)!important}
@@ -129,7 +129,36 @@ const injectDarkModeCSS = (isDark) => {
     [data-theme="dark"] .bg-purple-50{background-color:#150d1f!important}
     [data-theme="dark"] .bg-red-50{background-color:#1f0d0d!important}
     [data-theme="dark"] input,[data-theme="dark"] select,[data-theme="dark"] textarea{background-color:#273548!important;color:#f1f5f9!important;border-color:#334155!important}
-    [data-theme="dark"] input::placeholder{color:#64748b!important}
+    [data-theme="dark"] input::placeholder,[data-theme="dark"] textarea::placeholder{color:#94a3b8!important}
+    [data-theme="dark"] .text-slate-400{color:#a3b1c6!important}
+    [data-theme="dark"] .text-slate-300{color:#8796ab!important}
+    [data-theme="dark"] .border-slate-300{border-color:#475569!important}
+    [data-theme="dark"] .bg-white\\/90{background-color:rgba(15,23,42,0.94)!important}
+    [data-theme="dark"] .bg-blue-100{background-color:#1e3a5f!important}
+    [data-theme="dark"] .bg-purple-100{background-color:#3b2160!important}
+    [data-theme="dark"] .bg-amber-100{background-color:#4a3410!important}
+    [data-theme="dark"] .bg-pink-100{background-color:#4c1d3a!important}
+    [data-theme="dark"] .bg-green-100{background-color:#14432a!important}
+    [data-theme="dark"] .text-blue-600,[data-theme="dark"] .text-blue-500{color:#7cb4ff!important}
+    [data-theme="dark"] .text-purple-600{color:#d0a8ff!important}
+    [data-theme="dark"] .text-amber-600,[data-theme="dark"] .text-amber-700{color:#fbbf24!important}
+    [data-theme="dark"] .text-pink-600{color:#f9a8d4!important}
+    [data-theme="dark"] .text-green-700{color:#6ee7a0!important}
+    [data-theme="dark"] .border-blue-200{border-color:#2f5a9e!important}
+    [data-theme="dark"] .border-purple-100,[data-theme="dark"] .border-purple-200{border-color:#6b46a8!important}
+    [data-theme="dark"] .border-green-500{border-color:#22c55e!important}
+    [data-theme="dark"] .shadow-blue-200{box-shadow:none!important}
+    [data-theme="dark"] .onb .bg-slate-900{background-color:#2563eb!important;border-color:#60a5fa!important}
+    [data-theme="dark"] .onb .border-slate-900{border-color:#60a5fa!important}
+    [data-theme="dark"] .onb .bg-slate-900 .text-slate-300{color:#e0ecff!important}
+    [data-theme="dark"] .onb .border-slate-100{border-color:#3b4a60!important}
+    [data-theme="dark"] .onb .bg-slate-50 .bg-slate-50{background-color:#1e293b!important}
+    [data-theme="dark"] .onb-bottom .text-slate-700{color:#f1f5f9!important}
+    [data-theme="dark"] .onb-bottom .border-slate-200{border-color:#64748b!important}
+    [data-theme="dark"] .onb-keep-white{background-color:#ffffff!important}
+    .onb-link-text{color:#1e3a8a!important}
+    [data-theme="dark"] .onb-keep-white.text-blue-700{color:#1d4ed8!important}
+    [data-theme="dark"] .onb-keep-white.text-orange-600{color:#ea580c!important}
     @keyframes storyPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.03)}}
     .story-ring-animated{animation:storyPulse 3s ease-in-out infinite}
     @keyframes goalPulse{0%,100%{box-shadow:0 0 0 0 rgba(251,191,36,0.4)}70%{box-shadow:0 0 0 12px rgba(251,191,36,0)}}
@@ -695,7 +724,7 @@ const AdminPieChart = ({ data = [] }) => {
 
 const ADMIN_PROFILE_COLUMNS =
   'id,name,phone,role,avatar_url,is_visible,featured_rank,admin_tags,created_at,' +
-  'plano_ativo,address,my_services,available_slots,push_token,ios_push_token';
+  'plano_ativo,address,my_services,available_slots,push_token,ios_push_token,onboarding_done,email,broadcast_blocked';
 
 const adminBeep = () => {
   try {
@@ -734,8 +763,17 @@ const AdminPushCenter = ({ allProfiles, allAppointments, pushRequests, adminSett
   const adminProfile = allProfiles.find(p => String(p.id) === String(adminProfileId));
   const hasToken = (p) => !!(p?.push_token || p?.ios_push_token);
 
-  const pending = pushRequests.filter(r => r.status === 'pendente');
-  const history = pushRequests.filter(r => r.status !== 'pendente').slice(0, 30);
+  const barberLog = pushRequests.filter(r => r.barber_id).slice(0, 200);
+  const toggleBlock = async (prof) => {
+    const nv = !prof.broadcast_blocked;
+    if (nv && !window.confirm(`Bloquear ${prof.name} de enviar avisos?`)) return;
+    setBusyId(prof.id);
+    const { error } = await supabase.from('profiles').update({ broadcast_blocked: nv }).eq('id', prof.id);
+    setBusyId(null);
+    if (error) { alert('Erro: ' + error.message); return; }
+    flash(nv ? `🚫 ${prof.name} bloqueado` : `✅ ${prof.name} desbloqueado`);
+    reload();
+  };
 
   // Estimativa (o número real é calculado no servidor)
   const estimateForBarber = (barberId) => {
@@ -746,32 +784,6 @@ const AdminPushCenter = ({ allProfiles, allAppointments, pushRequests, adminSett
   const estimateAll = (role) => {
     const list = allProfiles.filter(p => p.role === role);
     return { clients: list.length, withApp: list.filter(hasToken).length };
-  };
-
-  const launch = async (r) => {
-    const e = edits[r.id] || {};
-    const t = (e.title ?? r.title ?? '').trim();
-    const b = (e.body ?? r.body ?? '').trim();
-    if (!t || !b) { alert('Título e mensagem não podem ficar vazios.'); return; }
-    if (!window.confirm(`Lançar "${t}" para os clientes de ${r.barber_name || 'profissional'}?`)) return;
-    setBusyId(r.id);
-    try {
-      const res = await invokeAdmin('send-push', { request_id: r.id, title: t, body: b });
-      flash(`✅ Enviado para ${res.sent || 0} aparelho(s)`);
-      reload();
-    } catch (err) { alert('Erro ao lançar: ' + err.message); }
-    setBusyId(null);
-  };
-
-  const reject = async (r) => {
-    const note = window.prompt('Motivo da recusa (opcional):', '');
-    if (note === null) return;
-    setBusyId(r.id);
-    const { error } = await supabase.from('push_requests')
-      .update({ status: 'recusado', admin_note: note.trim() || null }).eq('id', r.id);
-    setBusyId(null);
-    if (error) { alert('Erro: ' + error.message); return; }
-    reload();
   };
 
   const sendCompose = async () => {
@@ -827,7 +839,7 @@ const AdminPushCenter = ({ allProfiles, allAppointments, pushRequests, adminSett
     : audBarber ? estimateForBarber(audBarber) : null;
 
   const TABS = [
-    { id: 'queue', label: `Pedidos${pending.length ? ` (${pending.length})` : ''}` },
+    { id: 'queue', label: 'Avisos enviados' },
     { id: 'compose', label: 'Enviar' },
     { id: 'alerts', label: 'Meu iPhone' },
   ];
@@ -845,73 +857,46 @@ const AdminPushCenter = ({ allProfiles, allAppointments, pushRequests, adminSett
         ))}
       </div>
 
-      {/* ── PEDIDOS DOS PROFISSIONAIS ── */}
       {tab === 'queue' && (
-        <div className="space-y-4">
-          {pending.length === 0 ? (
+        <div className="space-y-3">
+          <p className="text-[11px] text-slate-400">Os profissionais enviam avisos direto, sem aprovação, com limite semanal. Aqui você acompanha tudo e pode bloquear quem abusar.</p>
+          {barberLog.length === 0 ? (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center">
               <p className="text-3xl mb-2">📭</p>
-              <p className="text-slate-400 text-sm">Nenhum pedido de push pendente.</p>
+              <p className="text-slate-400 text-sm">Nenhum aviso enviado por profissionais ainda.</p>
             </div>
-          ) : pending.map(r => {
-            const e = edits[r.id] || {};
-            const est = estimateForBarber(r.barber_id);
+          ) : barberLog.map(r => {
+            const st = PUSH_STATUS[r.status] || PUSH_STATUS.pendente;
+            const prof = allProfiles.find(p => String(p.id) === String(r.barber_id));
+            const blocked = !!prof?.broadcast_blocked;
             return (
-              <div key={r.id} className="bg-slate-900 border border-orange-800/60 rounded-2xl p-4 space-y-3">
+              <div key={r.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-black text-white text-sm truncate">{r.barber_name || 'Profissional'}</p>
-                    <p className="text-[10px] text-slate-400">{new Date(r.created_at).toLocaleString('pt-BR')}</p>
+                    <p className="font-black text-white text-sm truncate">{r.barber_name || prof?.name || 'Profissional'}</p>
+                    <p className="text-[10px] text-slate-400">
+                      {new Date(r.sent_at || r.created_at).toLocaleString('pt-BR')}
+                      {r.status === 'enviado' && ` · ${r.recipients ?? '?'} cliente(s) · ${r.sent_count || 0} aparelho(s)`}
+                    </p>
                   </div>
-                  <span className={`text-[8px] font-black px-2 py-0.5 rounded-full border ${PUSH_STATUS.pendente.c}`}>{PUSH_STATUS.pendente.l}</span>
+                  <span className={`text-[8px] font-black px-2 py-0.5 rounded-full border flex-shrink-0 ${st.c}`}>{st.l}</span>
                 </div>
-                <div className="space-y-2">
-                  <input value={e.title ?? r.title ?? ''} maxLength={50}
-                    onChange={ev => setEdits(p => ({ ...p, [r.id]: { ...p[r.id], title: ev.target.value } }))}
-                    placeholder="Título" className={inputCls}/>
-                  <textarea value={e.body ?? r.body ?? ''} rows={3} maxLength={140}
-                    onChange={ev => setEdits(p => ({ ...p, [r.id]: { ...p[r.id], body: ev.target.value } }))}
-                    placeholder="Mensagem" className={`${inputCls} resize-none`}/>
+                <div className="bg-slate-800 rounded-xl p-3">
+                  <p className="text-xs font-black text-white">{r.title}</p>
+                  <p className="text-xs text-slate-300 whitespace-pre-wrap">{r.body}</p>
                 </div>
-                <p className="text-[10px] text-slate-400 font-bold">
-                  Alcance estimado: {est.withApp} de {est.clients} cliente(s) com o app e notificações ligadas
-                </p>
-                <div className="flex gap-2">
-                  <button onClick={() => launch(r)} disabled={busyId === r.id}
-                    className="flex-1 py-2.5 bg-green-600 text-white rounded-xl text-xs font-black flex items-center justify-center gap-1.5 disabled:opacity-50 active:scale-95 transition-all">
-                    {busyId === r.id ? <Loader2 size={14} className="animate-spin"/> : <Send size={14}/>} Lançar
-                  </button>
-                  <button onClick={() => reject(r)} disabled={busyId === r.id}
-                    className="px-4 py-2.5 bg-red-900/40 text-red-400 border border-red-800 rounded-xl text-xs font-black disabled:opacity-50">Recusar</button>
-                </div>
+                {prof && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-[10px] font-black ${blocked ? 'text-red-400' : 'text-slate-500'}`}>{blocked ? '🚫 Bloqueado para avisos' : ''}</span>
+                    <button onClick={() => toggleBlock(prof)} disabled={busyId === prof.id}
+                      className={`px-3 py-1.5 rounded-lg text-[10px] font-black border disabled:opacity-50 ${blocked ? 'bg-green-900/40 text-green-400 border-green-800' : 'bg-red-900/40 text-red-400 border-red-800'}`}>
+                      {blocked ? 'Desbloquear' : 'Bloquear profissional'}
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}
-
-          {history.length > 0 && (
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-              <h3 className="text-sm font-black text-white mb-3">Histórico</h3>
-              <div className="space-y-2 max-h-80 overflow-y-auto">
-                {history.map(r => {
-                  const st = PUSH_STATUS[r.status] || PUSH_STATUS.pendente;
-                  return (
-                    <div key={r.id} className="p-3 bg-slate-800 rounded-xl">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <p className="text-xs font-bold text-white truncate">{r.title}</p>
-                        <span className={`text-[8px] font-black px-2 py-0.5 rounded-full border ${st.c}`}>{st.l}</span>
-                      </div>
-                      <p className="text-[10px] text-slate-400 mt-0.5 line-clamp-2">{r.body}</p>
-                      <p className="text-[9px] text-slate-500 mt-1">
-                        {r.barber_name || 'Admin'} · {new Date(r.sent_at || r.created_at).toLocaleString('pt-BR')}
-                        {r.status === 'enviado' && ` · ${r.sent_count || 0} aparelho(s)`}
-                        {r.admin_note && ` · "${r.admin_note}"`}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -1021,6 +1006,11 @@ const AdminDashboard = () => {
   const [tagInputs, setTagInputs] = useState({});
   const [savingTags, setSavingTags] = useState({});
   const [toast, setToast] = useState('');
+  const [nuType, setNuType] = useState('all');
+  const [nuWeek, setNuWeek] = useState(0);
+  const [nuOnlyWeek, setNuOnlyWeek] = useState(true);
+  const [pushSending, setPushSending] = useState(false);
+  const [pushResult, setPushResult] = useState('');
   const toastTimer = useRef(null);
 
   const flash = useCallback((msg) => {
@@ -1076,7 +1066,7 @@ const AdminDashboard = () => {
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'support_messages' }, () => fetchAllData())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'push_requests' }, (p) => {
-        adminBeep(); flash(`🔔 ${p.new?.barber_name || 'Profissional'} pediu um push`); fetchAllData();
+        flash(`🔔 ${p.new?.barber_name || 'Profissional'} enviou um aviso`); fetchAllData();
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'push_requests' }, () => fetchAllData())
       .subscribe();
@@ -1236,7 +1226,7 @@ const AdminDashboard = () => {
 
   const newThisWeek = allProfiles.filter(p => p.created_at && p.created_at > new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString());
   const unreadSupport = supportMessages.filter(m => !m.reply).length;
-  const pendingPush = pushRequests.filter(r => r.status === 'pendente').length;
+  const pendingPush = 0;
 
   if (!isLoggedIn) {
     return (
@@ -1272,6 +1262,7 @@ const AdminDashboard = () => {
 
   const NAV = [
     { id: 'financial', label: 'Financeiro', icon: <DollarSign size={16}/> },
+    { id: 'newusers', label: 'Novos Usuários', icon: <UserPlus size={16}/> },
     { id: 'operations', label: 'Operações', icon: <BarChart2 size={16}/> },
     { id: 'crm', label: 'CRM', icon: <Users size={16}/> },
     { id: 'realtime', label: 'Tempo Real', icon: <Activity size={16}/> },
@@ -1291,6 +1282,26 @@ const AdminDashboard = () => {
   const statusLabel={pending:'Pendente',confirmed:'Confirmado',rejected:'Recusado',cancelled:'Cancelado',completed:'Concluído'};
   const searchBox=(ph)=>(<input value={admSearch} onChange={e=>setAdmSearch(e.target.value)} placeholder={ph} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-white outline-none focus:border-blue-500"/>);
 
+
+  const weekStart = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow - nuWeek * 7); return d; })();
+  const weekEnd = new Date(weekStart.getTime() + 7 * 86400000);
+  const inWeek = (p) => { if (!p.created_at) return false; const t = new Date(p.created_at); return t >= weekStart && t < weekEnd; };
+  const weekUsers = allProfiles.filter(p => (p.role === 'barber' || p.role === 'client') && inWeek(p) && (nuType === 'all' || p.role === nuType)).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  const weekBarbers = allProfiles.filter(p => p.role === 'barber' && inWeek(p));
+  const weekClients = allProfiles.filter(p => p.role === 'client' && inWeek(p));
+  const hiddenTargets = barbers.filter(b => !b.is_visible && (!nuOnlyWeek || inWeek(b)));
+  const hiddenWithToken = hiddenTargets.filter(b => b.push_token || b.ios_push_token);
+  const weekLabel = `${weekStart.toLocaleDateString('pt-BR')} a ${new Date(weekEnd.getTime() - 86400000).toLocaleDateString('pt-BR')}`;
+  const sendHiddenPush = async () => {
+    if (!hiddenTargets.length) { alert('Nenhum profissional com perfil oculto neste filtro.'); return; }
+    if (!window.confirm(`Enviar push para ${hiddenTargets.length} profissional(is) com perfil oculto (${hiddenWithToken.length} com notificação ativada)?`)) return;
+    setPushSending(true); setPushResult('');
+    try {
+      const res = await invokeAdmin('send-push', { title: 'Salão Digital', body: 'Seu perfil está quase pronto! Ative para começar a receber clientes.', audience: { type: 'hidden_barbers', ids: hiddenTargets.map(b => b.id) } });
+      setPushResult(`✅ Enviado para ${res.sent || 0} aparelho(s)`);
+    } catch (e) { setPushResult('Erro: ' + e.message); }
+    setPushSending(false);
+  };
 
   const badgeFor = (id) => id === 'support' ? unreadSupport : id === 'push' ? pendingPush : 0;
 
@@ -1555,6 +1566,60 @@ const AdminDashboard = () => {
                   );
                 })}
               </div>
+            </div>
+          </div>
+        )}
+
+        {activeSection==='newusers'&&(
+          <div className="space-y-4">
+            <h2 className="text-lg font-black text-white flex items-center gap-2"><UserPlus size={20} className="text-green-400"/> Novos Usuários</h2>
+            <div className="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-xl p-2">
+              <button onClick={()=>setNuWeek(w=>w+1)} className="p-2 rounded-lg bg-slate-800 text-slate-300"><ChevronLeft size={16}/></button>
+              <div className="text-center">
+                <p className="text-xs font-black text-white">{nuWeek===0?'Esta semana':nuWeek===1?'Semana passada':`${nuWeek} semanas atrás`}</p>
+                <p className="text-[10px] text-slate-400">{weekLabel}</p>
+              </div>
+              <button onClick={()=>setNuWeek(w=>Math.max(0,w-1))} disabled={nuWeek===0} className="p-2 rounded-lg bg-slate-800 text-slate-300 disabled:opacity-30"><ChevronRight size={16}/></button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-3"><p className="text-[10px] text-slate-400 font-bold uppercase">Profissionais</p><p className="text-2xl font-black text-purple-300">{weekBarbers.length}</p></div>
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-3"><p className="text-[10px] text-slate-400 font-bold uppercase">Ativaram</p><p className="text-2xl font-black text-green-400">{weekBarbers.filter(b=>b.is_visible).length}</p></div>
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-3"><p className="text-[10px] text-slate-400 font-bold uppercase">Clientes</p><p className="text-2xl font-black text-amber-300">{weekClients.length}</p></div>
+            </div>
+            <div className="flex gap-2">
+              {[['all','Todos'],['barber','Profissionais'],['client','Clientes']].map(([v,l])=>(
+                <button key={v} onClick={()=>setNuType(v)} className={`flex-1 py-2 rounded-xl text-xs font-black ${nuType===v?'bg-blue-600 text-white':'bg-slate-900 border border-slate-800 text-slate-300'}`}>{l}</button>
+              ))}
+            </div>
+            <div className="bg-orange-950/40 border border-orange-700 rounded-xl p-4 space-y-3">
+              <div className="flex items-center gap-2"><Bell size={16} className="text-orange-300"/><p className="text-sm font-black text-orange-100">Push para perfis ocultos</p></div>
+              <p className="text-[11px] text-orange-200">Mensagem: "Seu perfil está quase pronto! Ative para começar a receber clientes."</p>
+              <label className="flex items-center gap-2 text-xs text-orange-100 font-bold">
+                <input type="checkbox" checked={nuOnlyWeek} onChange={e=>setNuOnlyWeek(e.target.checked)}/> Só quem se cadastrou na semana selecionada
+              </label>
+              <button onClick={sendHiddenPush} disabled={pushSending||!hiddenTargets.length} className="w-full py-3 bg-orange-500 text-white rounded-xl font-black text-sm flex items-center justify-center gap-2 disabled:opacity-40">
+                {pushSending?<Loader2 size={16} className="animate-spin"/>:<Send size={16}/>} Enviar para {hiddenTargets.length} oculto(s) · {hiddenWithToken.length} com push
+              </button>
+              {pushResult&&<p className="text-xs font-bold text-orange-100">{pushResult}</p>}
+            </div>
+            <div className="space-y-2">
+              {weekUsers.length===0&&<p className="text-center text-sm text-slate-400 py-8">Ninguém se cadastrou nesse período.</p>}
+              {weekUsers.map(u=>(
+                <div key={u.id} className="bg-slate-900 border border-slate-800 rounded-xl p-3 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-slate-800 overflow-hidden flex items-center justify-center flex-shrink-0">{u.avatar_url?<img src={u.avatar_url} alt="" className="w-full h-full object-cover"/>:<User size={16} className="text-slate-400"/>}</div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-bold text-white truncate">{u.name||'Sem nome'}</p>
+                      <span className={`text-[9px] font-black px-2 py-0.5 rounded-full ${u.role==='barber'?'bg-purple-900/60 text-purple-200':'bg-amber-900/60 text-amber-200'}`}>{u.role==='barber'?'Profissional':'Cliente'}</span>
+                      {u.role==='barber'&&<span className={`text-[9px] font-black px-2 py-0.5 rounded-full ${u.is_visible?'bg-green-900/60 text-green-300':'bg-red-900/60 text-red-300'}`}>{u.is_visible?'Ativou':'Oculto'}</span>}
+                      {u.role==='barber'&&!u.onboarding_done&&<span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-slate-700 text-slate-200">Cadastro incompleto</span>}
+                    </div>
+                    <p className="text-[11px] text-slate-400 truncate">{u.phone||u.email||'—'} · {new Date(u.created_at).toLocaleString('pt-BR')}</p>
+                  </div>
+                  {u.phone&&<a href={`https://wa.me/55${String(u.phone).replace(/\D/g,'')}`} target="_blank" rel="noreferrer" className="p-2 bg-green-700/40 text-green-300 rounded-lg"><MessageCircle size={14}/></a>}
+                  {u.role==='barber'&&<button onClick={()=>handleToggleVisibility(u.id,u.is_visible)} className={`px-2.5 py-1 rounded-lg text-[9px] font-black ${u.is_visible?'bg-red-900/40 text-red-300':'bg-green-900/40 text-green-300'}`}>{u.is_visible?'Ocultar':'Ativar'}</button>}
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -2700,7 +2765,7 @@ const AuthScreen = ({ userType, onBack, onLogin, onRegister, isDark, onToggleDar
 const BarberOnboarding = ({ user, onComplete, onSkip, supabase: sb }) => {
   const [step, setStep] = useState(1);
   const [saving, setSaving] = useState(false);
-  const TOTAL_STEPS = 5;
+  const TOTAL_STEPS = 6;
 
   const today = new Date();
 
@@ -2720,6 +2785,21 @@ const BarberOnboarding = ({ user, onComplete, onSkip, supabase: sb }) => {
   const [configCalMonth, setConfigCalMonth] = useState(today.getMonth());
 
   const [isVisible, setIsVisible] = useState(user.is_visible || false);
+  const [customServices, setCustomServices] = useState(user.custom_services || []);
+  const [showAddCustom, setShowAddCustom] = useState(false);
+  const [newSvcName, setNewSvcName] = useState('');
+  const [newSvcPrice, setNewSvcPrice] = useState('');
+  const [newSvcDuration, setNewSvcDuration] = useState('45min');
+  const [activating, setActivating] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const myLink = getPublicUrl(generateSlug(user.name, user.id));
+
+  const addCustomService = () => {
+    if (!newSvcName.trim() || !newSvcPrice) return;
+    setCustomServices(prev => [...prev, { id: `custom-${Date.now()}`, name: newSvcName.trim(), price: Number(newSvcPrice), duration: newSvcDuration, isCustom: true }]);
+    setNewSvcName(''); setNewSvcPrice(''); setNewSvcDuration('45min'); setShowAddCustom(false);
+  };
+  const removeCustomService = (id) => setCustomServices(prev => prev.filter(cs => cs.id !== id));
   const [bio, setBio] = useState(user.bio || '');
   const [phone, setPhone] = useState(user.phone || '');
   const [autoConfirm, setAutoConfirm] = useState(user.auto_confirm_loyal !== false);
@@ -2849,37 +2929,69 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
     setWorkPhotos(prev => prev.filter((_, i) => i !== index));
   };
 
+  const persistProfile = async (visible) => {
+    const slug = generateSlug(user.name, user.id);
+    const updateData = {
+      address,
+      latitude: capturedLocation?.lat || null,
+      longitude: capturedLocation?.lng || null,
+      my_services: (selectedServices || []).map(s => ({ ...s, price: Number(s.price) || 0 })),
+      custom_services: customServices,
+      appointment_duration: duration,
+      avatar_url: avatarUrl,
+      work_photos: workPhotos,
+      available_slots: availableSlots,
+      is_visible: visible,
+      bio: (bio || '').slice(0, 15),
+      phone: phone || user.phone || null,
+      auto_confirm_loyal: autoConfirm,
+      onboarding_done: true,
+      slug,
+    };
+    let payload = { ...updateData };
+    for (let i = 0; i < 6; i++) {
+      const { error } = await sb.from('profiles').update(payload).eq('id', user.id);
+      if (!error) break;
+      const m = /column "?([a-z_]+)"? .*does not exist|Could not find the '([a-z_]+)' column/i.exec(error.message || '');
+      const col = m && (m[1] || m[2]);
+      if (col && col in payload) { delete payload[col]; continue; }
+      throw error;
+    }
+    return updateData;
+  };
+
+  const handleActivate = async () => {
+    setActivating(true);
+    try {
+      await persistProfile(true);
+      setIsVisible(true);
+    } catch (e) {
+      alert('Erro ao ativar: ' + e.message);
+    } finally {
+      setActivating(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    try { await navigator.clipboard.writeText(myLink); }
+    catch (_) {
+      const ta = document.createElement('textarea'); ta.value = myLink; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch (__) {}
+      document.body.removeChild(ta);
+    }
+    setLinkCopied(true);
+    setTimeout(() => setLinkCopied(false), 2500);
+  };
+
+  const handleShareWhatsApp = () => {
+    const msg = `Olá! Agora você pode agendar seu horário comigo pelo Salão Digital: ${myLink}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+  };
+
   const handleFinish = async () => {
     setSaving(true);
     try {
-      const slug = generateSlug(user.name, user.id);
-      const updateData = {
-        address,
-        latitude: capturedLocation?.lat || null,
-        longitude: capturedLocation?.lng || null,
-        my_services: selectedServices,
-        appointment_duration: duration,
-        avatar_url: avatarUrl,
-        work_photos: workPhotos,
-        available_slots: availableSlots,
-        is_visible: isVisible,
-        bio: (bio || '').slice(0, 15),
-        phone: phone || user.phone || null,
-        auto_confirm_loyal: autoConfirm,
-        onboarding_done: true,
-        slug,
-      };
-      updateData.my_services = (updateData.my_services || []).map(s => ({ ...s, price: Number(s.price) || 0 }));
-      // Salva; se alguma coluna não existir no banco, tira ela e tenta de novo (para não perder o resto)
-      let payload = { ...updateData };
-      for (let i = 0; i < 6; i++) {
-        const { error } = await sb.from('profiles').update(payload).eq('id', user.id);
-        if (!error) break;
-        const m = /column "?([a-z_]+)"? .*does not exist|Could not find the '([a-z_]+)' column/i.exec(error.message || '');
-        const col = m && (m[1] || m[2]);
-        if (col && col in payload) { delete payload[col]; continue; }
-        throw error;
-      }
+      const updateData = await persistProfile(true);
       onComplete({ ...user, ...updateData });
     } catch (e) {
       alert('Erro ao salvar: ' + e.message);
@@ -2904,7 +3016,7 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
   const progressPct = Math.round((step / TOTAL_STEPS) * 100);
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="onb min-h-screen bg-slate-50 flex flex-col">
       <div className="bg-white border-b border-slate-100 px-6 py-4 sticky top-0 z-10">
         <div className="flex items-center justify-between mb-3">
           <div>
@@ -2985,6 +3097,57 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
                 </button>
               );
             })}
+
+            <div className="mt-2 pt-5 border-t-2 border-dashed border-slate-200">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                    <PlusCircle size={16} className="text-purple-600"/> Serviço personalizado
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">Crie um serviço que não está na lista</p>
+                </div>
+                <button onClick={() => setShowAddCustom(v => !v)}
+                  className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1 active:scale-95 transition-all ${showAddCustom ? 'bg-red-500 text-white' : 'bg-purple-600 text-white'}`}>
+                  {showAddCustom ? <><X size={14}/> Fechar</> : <><Plus size={14}/> Adicionar</>}
+                </button>
+              </div>
+              {customServices.length > 0 && (
+                <div className="space-y-2 mb-3">
+                  {customServices.map(cs => (
+                    <div key={cs.id} className="flex items-center justify-between p-3 bg-purple-50 rounded-xl border border-purple-200">
+                      <div>
+                        <p className="font-bold text-sm text-slate-900">{cs.name}</p>
+                        <p className="text-[11px] text-slate-600">{cs.duration} · R$ {cs.price}</p>
+                      </div>
+                      <button onClick={() => removeCustomService(cs.id)} className="p-2 text-red-500 rounded-lg">
+                        <Trash2 size={16}/>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {showAddCustom && (
+                <div className="bg-white rounded-2xl p-4 border-2 border-purple-200 space-y-3">
+                  <input type="text" value={newSvcName} onChange={e => setNewSvcName(e.target.value)} placeholder="Ex: Progressiva, Coloração..."
+                    className="w-full bg-white border-2 border-slate-200 rounded-xl px-3 py-3 text-sm outline-none focus:border-purple-500"/>
+                  <div className="flex gap-2">
+                    <div className="flex-1 relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">R$</span>
+                      <input type="number" inputMode="decimal" value={newSvcPrice} onChange={e => setNewSvcPrice(e.target.value)} placeholder="Preço"
+                        className="w-full pl-8 pr-3 py-3 bg-white border-2 border-slate-200 rounded-xl text-sm outline-none focus:border-purple-500"/>
+                    </div>
+                    <select value={newSvcDuration} onChange={e => setNewSvcDuration(e.target.value)}
+                      className="flex-1 bg-white border-2 border-slate-200 rounded-xl px-3 py-3 text-sm outline-none">
+                      {['30min','45min','1h','1h 30min','2h'].map(d => <option key={d} value={d}>{d}</option>)}
+                    </select>
+                  </div>
+                  <button onClick={addCustomService} disabled={!newSvcName.trim() || !newSvcPrice}
+                    className="w-full py-3 bg-purple-600 text-white rounded-xl font-black text-sm active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2">
+                    <Plus size={16}/> Salvar serviço
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -3089,8 +3252,8 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
             </div>
 
             <div className="flex gap-2">
-              <button onClick={markAllDaysInMonth} className="flex-1 py-2.5 bg-green-600 text-white rounded-xl text-[10px] font-black uppercase tracking-tight active:scale-95">✓ Marcar Mês</button>
-              <button onClick={unmarkAllDaysInMonth} className="flex-1 py-2.5 bg-red-500 text-white rounded-xl text-[10px] font-black uppercase tracking-tight active:scale-95 hover:bg-red-600">✕ Limpar Mês</button>
+              <button onClick={markAllDaysInMonth} className="flex-1 py-2.5 bg-green-600 text-white rounded-xl text-[10px] font-black uppercase tracking-tight active:scale-95">✓ Abrir Mês</button>
+              <button onClick={unmarkAllDaysInMonth} className="flex-1 py-2.5 bg-red-500 text-white rounded-xl text-[10px] font-black uppercase tracking-tight active:scale-95 hover:bg-red-600">✕ Fechar Mês</button>
             </div>
 
             <div className="grid grid-cols-7 gap-1 mb-1">
@@ -3156,29 +3319,6 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
               </div>
             </div>
 
-            <div className="bg-slate-900 rounded-2xl p-4 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-slate-700 overflow-hidden flex items-center justify-center flex-shrink-0">
-                {avatarUrl ? <img src={avatarUrl} className="w-full h-full object-cover" alt="avatar"/> : <User size={18} className="text-slate-400"/>}
-              </div>
-              <div className="min-w-0">
-                <p className="text-white font-black text-sm truncate">{user.name}</p>
-                <p className="text-slate-400 text-[10px] font-mono break-all">{getPublicUrl(generateSlug(user.name, user.id))}</p>
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl p-4 border border-slate-200 flex items-center justify-between">
-              <div>
-                <h3 className="font-bold text-slate-900 text-sm">Deixar perfil visível agora</h3>
-                <p className="text-[10px] text-slate-400 mt-0.5">
-                  {isVisible ? 'Clientes já podem ver e agendar com você' : 'Ative quando estiver pronto para receber clientes'}
-                </p>
-              </div>
-              <div onClick={() => setIsVisible(v => !v)}
-                className={`w-12 h-6 rounded-full p-1 cursor-pointer transition-colors flex-shrink-0 ${isVisible ? 'bg-green-500' : 'bg-slate-300'}`}>
-                <div className={`w-4 h-4 bg-white rounded-full transition-transform ${isVisible ? 'translate-x-6' : 'translate-x-0'}`}/>
-              </div>
-            </div>
-
             <div className="bg-white rounded-2xl p-4 border border-slate-200 flex items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-slate-900 text-sm">Confirmar clientes fiéis automaticamente</h3>
@@ -3190,15 +3330,69 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
               </div>
             </div>
 
+          </div>
+        )}
+
+        {step === 6 && (
+          <div className="space-y-5">
+            <div className="rounded-3xl p-6 text-center bg-gradient-to-br from-orange-500 to-pink-600 text-white shadow-xl">
+              <p className="text-4xl mb-2">🎉</p>
+              <h2 className="text-2xl font-black leading-tight">Falta pouco!</h2>
+              <p className="text-sm font-bold text-white mt-1">Faça estes 2 passos para começar a receber clientes</p>
+            </div>
+
+            <div className={`rounded-3xl p-5 border-4 ${isVisible ? 'border-green-500 bg-green-600' : 'border-orange-400 bg-orange-500'} text-white shadow-lg`}>
+              <div className="flex items-start gap-3 mb-4">
+                <div className={`w-10 h-10 rounded-full flex items-center justify-center font-black text-lg flex-shrink-0 ${isVisible ? 'bg-white text-green-700' : 'bg-white text-orange-600'}`}>
+                  {isVisible ? <Check size={22}/> : '1'}
+                </div>
+                <div>
+                  <p className="text-[11px] font-black uppercase tracking-widest text-white">Passo 1 {isVisible && '· Concluído'}</p>
+                  <h3 className="font-black text-lg leading-tight text-white">Ative seu perfil para aparecer para os clientes</h3>
+                </div>
+              </div>
+              {isVisible ? (
+                <div className="w-full py-4 bg-white/20 rounded-2xl font-black text-base flex items-center justify-center gap-2 text-white">
+                  <CheckCircle size={22}/> Perfil ativo e visível!
+                </div>
+              ) : (
+                <button onClick={handleActivate} disabled={activating}
+                  className="onb-keep-white w-full py-5 bg-white text-orange-600 rounded-2xl font-black text-xl flex items-center justify-center gap-2 shadow-xl active:scale-95 transition-all disabled:opacity-70">
+                  {activating ? <Loader2 className="animate-spin" size={24}/> : <><Eye size={24}/> Ativar agora</>}
+                </button>
+              )}
+            </div>
+
+            <div className={`rounded-3xl p-5 border-4 border-blue-500 bg-blue-600 text-white shadow-lg ${isVisible ? '' : 'opacity-80'}`}>
+              <div className="flex items-start gap-3 mb-4">
+                <div className="w-10 h-10 rounded-full bg-white text-blue-700 flex items-center justify-center font-black text-lg flex-shrink-0">2</div>
+                <div>
+                  <p className="text-[11px] font-black uppercase tracking-widest text-white">Passo 2</p>
+                  <h3 className="font-black text-lg leading-tight text-white">Copie seu link e envie para seus clientes</h3>
+                </div>
+              </div>
+              <div className="onb-keep-white bg-white rounded-2xl px-4 py-3 mb-3">
+                <p className="onb-link-text font-black text-sm break-all select-all">{myLink}</p>
+              </div>
+              <button onClick={handleCopyLink}
+                className="onb-keep-white w-full py-4 bg-white text-blue-700 rounded-2xl font-black text-lg flex items-center justify-center gap-2 shadow-xl active:scale-95 transition-all mb-2">
+                {linkCopied ? <><Check size={22}/> Link copiado!</> : <><Copy size={22}/> Copiar meu link</>}
+              </button>
+              <button onClick={handleShareWhatsApp}
+                className="w-full py-4 bg-green-500 text-white rounded-2xl font-black text-lg flex items-center justify-center gap-2 shadow-xl active:scale-95 transition-all">
+                <MessageCircle size={22}/> Enviar pelo WhatsApp
+              </button>
+            </div>
+
             <button onClick={handleFinish} disabled={saving}
-              className="w-full py-5 bg-blue-600 text-white rounded-2xl font-black text-lg flex items-center justify-center gap-3 shadow-xl shadow-blue-200 active:scale-95 transition-all disabled:opacity-50">
-              {saving ? <Loader2 className="animate-spin" size={22}/> : <><CheckCircle size={22}/> Finalizar e Ir para a Agenda</>}
+              className={`w-full rounded-2xl font-black flex items-center justify-center gap-3 active:scale-95 transition-all disabled:opacity-50 ${isVisible ? 'py-5 bg-slate-900 text-white text-lg shadow-xl onb-finish' : 'py-3 bg-transparent text-slate-500 text-sm underline'}`}>
+              {saving ? <Loader2 className="animate-spin" size={22}/> : (isVisible ? <><CheckCircle size={22}/> Finalizar e ir para a agenda</> : 'Pular e ir para a agenda')}
             </button>
           </div>
         )}
       </div>
 
-      <div className="fixed bottom-0 left-0 right-0 p-4 bg-white/90 backdrop-blur-md border-t border-slate-100 z-10">
+      <div className="onb-bottom fixed bottom-0 left-0 right-0 p-4 bg-white/90 backdrop-blur-md border-t border-slate-100 z-10">
         <div className="max-w-md mx-auto flex gap-3">
           {step > 1 && (
             <button onClick={() => setStep(s => s - 1)}
@@ -4478,6 +4672,8 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
         <div className="flex items-center gap-2.5">
           <button onClick={() => setView('search')} title="Buscar profissional"
             className="w-[34px] h-[34px] rounded-full bg-slate-100 flex items-center justify-center text-slate-600 active:scale-90 transition-all"><Search size={16} /></button>
+          <button onClick={() => setView('avisos')} title="Avisos dos profissionais"
+            className="w-[34px] h-[34px] rounded-full bg-slate-100 flex items-center justify-center text-slate-600 active:scale-90 transition-all"><Bell size={16} /></button>
           <DarkModeToggle isDark={isDark} onToggle={onToggleDark} />
           <button onClick={onLogout} className="text-red-500 font-bold text-xs flex items-center gap-1"><LogOut size={14} /> {user?.isGuest ? 'Entrar' : 'Sair'}</button>
         </div>
@@ -4817,6 +5013,13 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                 })}
               </div>
             )}
+          </div>
+        )}
+
+        {view === 'avisos' && (
+          <div className="space-y-4">
+            <button onClick={() => setView('home')} className="text-slate-500 font-bold text-sm flex items-center gap-1"><ArrowLeft size={16}/> Voltar</button>
+            <ClientBroadcastPrefs user={user} barbers={barbers} appointments={appointments}/>
           </div>
         )}
 
@@ -6674,6 +6877,153 @@ const LoyaltySection = ({ user, isGuest, sb, clients = [], avgTicket = 0, onUpda
   );
 };
 
+const AVISO_TITULO_MAX = 50;
+const AVISO_MENSAGEM_MAX = 140;
+
+const BarberBroadcastCard = ({ me, isGuest }) => {
+  const [status, setStatus] = useState(null);
+  const [title, setTitle] = useState('');
+  const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
+  const [feedback, setFeedback] = useState('');
+
+  const loadStatus = async () => {
+    if (isGuest || !me?.id) return;
+    try {
+      const { data } = await supabase.functions.invoke('send-push', { body: { mode: 'barber_status', barber_id: me.id, barber_password: me.password || '' } });
+      if (data && !data.error) setStatus(data);
+    } catch (_) {}
+  };
+  useEffect(() => { loadStatus(); }, [me?.id]);
+
+  const liberaTexto = status?.liberaEm ? new Date(status.liberaEm).toLocaleString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const bloqueado = !!status?.motivoBloqueio;
+  const esgotado = status && status.restantes <= 0;
+  const podeEnviar = !isGuest && status && !bloqueado && !esgotado && title.trim() && message.trim() && !sending;
+
+  const handleSend = async () => {
+    if (!podeEnviar) return;
+    if (!window.confirm('Enviar este aviso agora para todos os seus clientes?')) return;
+    setSending(true); setFeedback('');
+    try {
+      const { data, error } = await supabase.functions.invoke('send-push', { body: { mode: 'barber_broadcast', barber_id: me.id, barber_password: me.password || '', title: title.trim(), body: message.trim() } });
+      let j = data || {};
+      if (error) { try { j = (await error.context?.json?.()) || {}; } catch (_) {} }
+      if (j.status) setStatus(j.status);
+      if (error || j.error) throw new Error(j.error || error?.message || 'Erro ao enviar');
+      setFeedback(`✓ Aviso enviado para ${j.recipients} cliente(s).`);
+      setTitle(''); setMessage('');
+    } catch (e) {
+      setFeedback('Erro: ' + e.message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4">
+      <div className="flex items-center gap-3">
+        <div className="w-10 h-10 bg-orange-500 rounded-xl flex items-center justify-center flex-shrink-0"><Bell size={18} className="text-white"/></div>
+        <div>
+          <h3 className="font-black text-slate-900 text-sm">Aviso para seus clientes</h3>
+          <p className="text-[11px] text-slate-500">Chega na hora no celular de quem já agendou com você.</p>
+        </div>
+      </div>
+
+      {isGuest ? (
+        <p className="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">Faça login para enviar avisos.</p>
+      ) : !status ? (
+        <div className="flex justify-center py-2"><Loader2 size={18} className="animate-spin text-slate-400"/></div>
+      ) : status.motivoBloqueio === 'bloqueado' ? (
+        <p className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">Seus avisos foram bloqueados pelo administrador. Fale com o suporte.</p>
+      ) : status.motivoBloqueio === 'plano' ? (
+        <p className="text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-xl p-3">Recurso disponível no plano pago.</p>
+      ) : (
+        <>
+          <div className={`rounded-xl px-4 py-3 text-sm font-black ${esgotado ? 'bg-red-50 text-red-700 border border-red-200' : 'bg-green-50 text-green-700 border border-green-200'}`}>
+            {esgotado
+              ? <>Você usou os {status.limite} avisos desta semana. Libera de novo {liberaTexto}.</>
+              : <>Você ainda tem {status.restantes} de {status.limite} avisos esta semana</>}
+          </div>
+          <div>
+            <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex justify-between mb-1"><span>Título</span><span>{title.length}/{AVISO_TITULO_MAX}</span></label>
+            <input type="text" maxLength={AVISO_TITULO_MAX} value={title} onChange={e => setTitle(e.target.value)} disabled={esgotado} placeholder="Ex: Horários livres hoje!"
+              className="w-full bg-white border-2 border-slate-200 rounded-xl px-3 py-3 text-sm font-medium outline-none focus:border-orange-500 disabled:opacity-50"/>
+          </div>
+          <div>
+            <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex justify-between mb-1">
+              <span>Mensagem</span>
+              <span className={message.length >= AVISO_MENSAGEM_MAX ? 'text-red-500' : ''}>{message.length}/{AVISO_MENSAGEM_MAX}</span>
+            </label>
+            <textarea rows={3} maxLength={AVISO_MENSAGEM_MAX} value={message} onChange={e => setMessage(e.target.value)} disabled={esgotado} placeholder="Ex: Abri vagas para hoje à tarde. Agende pelo app!"
+              className="w-full bg-white border-2 border-slate-200 rounded-xl px-3 py-3 text-sm font-medium outline-none focus:border-orange-500 resize-none disabled:opacity-50"/>
+          </div>
+          <button onClick={handleSend} disabled={!podeEnviar}
+            className="w-full py-4 bg-orange-500 text-white rounded-2xl font-black text-base flex items-center justify-center gap-2 active:scale-95 transition-all disabled:opacity-40">
+            {sending ? <Loader2 size={20} className="animate-spin"/> : <><Send size={18}/> {esgotado ? 'Limite da semana atingido' : 'Enviar aviso agora'}</>}
+          </button>
+        </>
+      )}
+      {feedback && <p className={`text-xs font-bold ${feedback.startsWith('Erro') ? 'text-red-600' : 'text-green-700'}`}>{feedback}</p>}
+    </div>
+  );
+};
+
+const ClientBroadcastPrefs = ({ user, barbers, appointments }) => {
+  const [muted, setMuted] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const myBarberIds = [...new Set((appointments || []).filter(a => String(a.client_id) === String(user?.id)).map(a => String(a.barber_id)))];
+  const myBarbers = (barbers || []).filter(b => myBarberIds.includes(String(b.id)));
+
+  useEffect(() => {
+    if (!user?.id || user?.isGuest) { setLoading(false); return; }
+    supabase.from('broadcast_mutes').select('barber_id').eq('client_id', String(user.id)).then(({ data }) => {
+      setMuted((data || []).map(m => String(m.barber_id)));
+      setLoading(false);
+    });
+  }, [user?.id]);
+
+  const toggle = async (barberId) => {
+    const id = String(barberId);
+    const isMuted = muted.includes(id);
+    setMuted(prev => isMuted ? prev.filter(x => x !== id) : [...prev, id]);
+    const { error } = isMuted
+      ? await supabase.from('broadcast_mutes').delete().eq('client_id', String(user.id)).eq('barber_id', id)
+      : await supabase.from('broadcast_mutes').insert([{ client_id: String(user.id), barber_id: id }]);
+    if (error) {
+      alert('Erro ao salvar: ' + error.message);
+      setMuted(prev => isMuted ? [...prev, id] : prev.filter(x => x !== id));
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
+      <div className="flex items-center gap-2"><Bell size={18} className="text-orange-500"/><h3 className="font-black text-slate-900 text-sm">Avisos dos profissionais</h3></div>
+      <p className="text-[11px] text-slate-500">Escolha de quais profissionais você quer receber avisos no celular.</p>
+      {user?.isGuest ? <p className="text-xs text-slate-500">Faça login para configurar.</p>
+        : loading ? <div className="flex justify-center py-2"><Loader2 size={18} className="animate-spin text-slate-400"/></div>
+        : myBarbers.length === 0 ? <p className="text-xs text-slate-500">Você ainda não agendou com nenhum profissional.</p>
+        : myBarbers.map(b => {
+          const on = !muted.includes(String(b.id));
+          return (
+            <div key={b.id} className="flex items-center justify-between gap-3 py-2 border-t border-slate-100">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-slate-100 overflow-hidden flex items-center justify-center flex-shrink-0">{b.avatar_url ? <img src={b.avatar_url} alt="" className="w-full h-full object-cover"/> : <User size={14} className="text-slate-400"/>}</div>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-900 truncate">{b.name}</p>
+                  <p className={`text-[10px] font-bold ${on ? 'text-green-700' : 'text-slate-500'}`}>{on ? 'Avisos ligados' : 'Avisos desligados'}</p>
+                </div>
+              </div>
+              <button onClick={() => toggle(b.id)} className={`w-12 h-6 rounded-full p-1 transition-colors flex-shrink-0 ${on ? 'bg-green-500' : 'bg-slate-300'}`}>
+                <span className={`block w-4 h-4 bg-white rounded-full transition-transform ${on ? 'translate-x-6' : 'translate-x-0'}`}/>
+              </button>
+            </div>
+          );
+        })}
+    </div>
+  );
+};
+
 const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdateProfile, supabase: sb, isGuestBarber, isDark, onToggleDark }) => {
   const [activeTab, setActiveTab] = useState('home');
   const [isPaying, setIsPaying] = useState(false);
@@ -7372,6 +7722,21 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
             </button>
           </div>
         </div>
+        <button onClick={() => {
+            if (isGuestBarber) { alert('Para ativar seu perfil, faça login!'); return; }
+            const nv = !effectiveUser.is_visible;
+            effectiveOnUpdateProfile({ ...effectiveUser, is_visible: nv });
+            sb.from('profiles').update({ is_visible: nv }).eq('id', effectiveUser.id).then(({ error }) => { if (error) console.error(error.message); });
+          }}
+          className={`mt-4 w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl font-black text-sm active:scale-95 transition-all shadow-md ${effectiveUser.is_visible ? 'bg-green-600 text-white' : 'bg-orange-500 text-white animate-pulse'}`}>
+          <span className="flex items-center gap-2">
+            {effectiveUser.is_visible ? <Eye size={18}/> : <EyeOff size={18}/>}
+            {effectiveUser.is_visible ? 'Perfil visível para clientes' : 'Perfil oculto · Toque para ativar'}
+          </span>
+          <span className={`w-12 h-6 rounded-full p-1 flex-shrink-0 ${effectiveUser.is_visible ? 'bg-white/30' : 'bg-black/20'}`}>
+            <span className={`block w-4 h-4 bg-white rounded-full transition-transform ${effectiveUser.is_visible ? 'translate-x-6' : 'translate-x-0'}`}/>
+          </span>
+        </button>
       </header>
 
       <main className="p-6 max-w-md mx-auto pb-24">
@@ -8081,8 +8446,8 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                     </button>
                   ) : (
                     <div className="flex gap-2 mb-3">
-                      <button onClick={markAllDaysInMonth} className="flex-1 py-2.5 bg-green-600 text-white rounded-xl text-[10px] font-black uppercase tracking-tight active:scale-95">✓ Marcar Mês</button>
-                      <button onClick={unmarkAllDaysInMonth} className="flex-1 py-2.5 bg-red-500 text-white rounded-xl text-[10px] font-black uppercase tracking-tight active:scale-95 hover:bg-red-600">✕ Limpar Mês</button>
+                      <button onClick={markAllDaysInMonth} className="flex-1 py-2.5 bg-green-600 text-white rounded-xl text-[10px] font-black uppercase tracking-tight active:scale-95">✓ Abrir Mês</button>
+                      <button onClick={unmarkAllDaysInMonth} className="flex-1 py-2.5 bg-red-500 text-white rounded-xl text-[10px] font-black uppercase tracking-tight active:scale-95 hover:bg-red-600">✕ Fechar Mês</button>
                     </div>
                   )}
                   {/* Aviso do toque longo */}
@@ -8229,58 +8594,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
               )}
             </section>
 
-            {/* ── PEDIR PUSH EMERGENCIAL ── */}
-            <div className="pt-2 pb-1 text-center">
-              <div className="inline-block p-4 bg-blue-50/50 rounded-2xl border border-blue-200 w-full text-left">
-                <h3 className="text-sm font-black text-blue-900 mb-1 flex items-center gap-1.5">
-                  🔔 Solicitar Notificação Push
-                </h3>
-                <p className="text-[10px] text-blue-700 font-bold mb-3 leading-tight">
-                  Você tem <b className="text-blue-900">3 usos de push emergencial</b> para comunicados urgentes ou promoções relâmpago. O administrador será notificado na hora para aprovar e disparar aos seus clientes.
-                </p>
-                <form onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (isGuestBarber) {
-                    alert('Funcionalidade indisponível no modo demonstração.');
-                    return;
-                  }
-                  const btn = e.target.querySelector('button');
-                  const title = e.target.title.value.trim();
-                  const body = e.target.body.value.trim();
-                  if (!title || !body) return;
-                  
-                  const originalText = btn.innerText;
-                  btn.disabled = true;
-                  btn.innerText = 'Enviando...';
-                  
-                  try {
-                    const { error } = await supabase.from('push_requests').insert({
-                      barber_id: effectiveUser.id,
-                      barber_name: effectiveUser.name,
-                      title, 
-                      body, 
-                      status: 'pendente'
-                    });
-                    if (error) throw error;
-                    alert('✅ Solicitação enviada ao Admin com sucesso! Você será avisado quando for aprovada.');
-                    e.target.reset();
-                  } catch(err) {
-                    alert('Erro ao pedir push: ' + err.message);
-                  }
-                  
-                  btn.disabled = false;
-                  btn.innerText = originalText;
-                }} className="space-y-2 mt-3">
-                  <input name="title" placeholder="Título (ex: Promoção de Sexta!)" maxLength={50} required
-                    className="w-full bg-white border border-blue-200 text-slate-900 rounded-xl px-3 py-2 text-xs outline-none focus:border-blue-500 transition-colors placeholder-slate-400" />
-                  <textarea name="body" placeholder="Mensagem curta para os clientes (máx 140 carac.)" maxLength={140} rows={2} required
-                    className="w-full bg-white border border-blue-200 text-slate-900 rounded-xl px-3 py-2 text-xs outline-none focus:border-blue-500 resize-none transition-colors placeholder-slate-400" />
-                  <button type="submit" className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-black active:scale-95 transition-all">
-                    Solicitar Envio ao Admin
-                  </button>
-                </form>
-              </div>
-            </div>
+            <BarberBroadcastCard me={effectiveUser} isGuest={isGuestBarber}/>
 
             {/* Status do plano */}
             <div className="pt-2 text-center">

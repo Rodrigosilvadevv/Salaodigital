@@ -1,46 +1,151 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import admin from "npm:firebase-admin@12.1.0"; 
+import admin from "npm:firebase-admin@12.1.0";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+const AVISO_LIMITE_PADRAO = 5;
+const AVISO_TITULO_MAX = 50;
+const AVISO_MENSAGEM_MAX = 140;
+const BR_OFFSET_MS = 3 * 3600000;
+
+const json = (obj: unknown, status = 200) =>
+  new Response(JSON.stringify(obj), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+
+const tokensOf = (rows: any[] | null | undefined) => {
+  const out: string[] = [];
+  rows?.forEach((p) => {
+    if (p.push_token) out.push(p.push_token);
+    if (p.ios_push_token) out.push(p.ios_push_token);
+  });
+  return out;
+};
+
+const sendFcm = async (tokens: string[], title: string, body: string, data: Record<string, string> = {}) => {
+  tokens = [...new Set(tokens.filter(Boolean))];
+  if (!tokens.length) return 0;
+  if (!admin.apps.length) {
+    const raw = Deno.env.get("FIREBASE_SERVICE_ACCOUNT");
+    if (!raw) throw new Error("Secret FIREBASE_SERVICE_ACCOUNT ausente.");
+    admin.initializeApp({ credential: admin.credential.cert(JSON.parse(raw)) });
+  }
+  let sent = 0;
+  for (let i = 0; i < tokens.length; i += 500) {
+    const r = await admin.messaging().sendEachForMulticast({ notification: { title, body }, data, tokens: tokens.slice(i, i + 500) });
+    sent += r.successCount;
+  }
+  return sent;
+};
+
+const getSemanaAtual = () => {
+  const agoraBr = new Date(Date.now() - BR_OFFSET_MS);
+  const diasDesdeSegunda = (agoraBr.getUTCDay() + 6) % 7;
+  const inicioBr = Date.UTC(agoraBr.getUTCFullYear(), agoraBr.getUTCMonth(), agoraBr.getUTCDate() - diasDesdeSegunda);
+  const inicio = new Date(inicioBr + BR_OFFSET_MS);
+  return { inicio, fim: new Date(inicio.getTime() + 7 * 86400000) };
+};
+
+const getAvisoConfig = async (supabase: any) => {
+  const cfg = { limite: AVISO_LIMITE_PADRAO, somentePago: false };
+  const { data } = await supabase.from("app_settings").select("key, value").in("key", ["aviso_limite_semanal", "aviso_somente_plano_pago"]);
+  data?.forEach((r: any) => {
+    if (r.key === "aviso_limite_semanal" && !isNaN(Number(r.value))) cfg.limite = Number(r.value);
+    if (r.key === "aviso_somente_plano_pago") cfg.somentePago = r.value === "true";
+  });
+  return cfg;
+};
+
+const getAvisoStatus = async (supabase: any, barber: any) => {
+  const cfg = await getAvisoConfig(supabase);
+  const { inicio, fim } = getSemanaAtual();
+  const { count } = await supabase.from("push_requests").select("id", { count: "exact", head: true })
+    .eq("barber_id", barber.id).eq("status", "enviado").gte("created_at", inicio.toISOString());
+  const usados = count || 0;
+  let motivoBloqueio: string | null = null;
+  if (barber.broadcast_blocked) motivoBloqueio = "bloqueado";
+  else if (cfg.somentePago && !barber.plano_ativo) motivoBloqueio = "plano";
+  return { limite: cfg.limite, usados, restantes: Math.max(0, cfg.limite - usados), liberaEm: fim.toISOString(), motivoBloqueio };
+};
+
+const getBarber = async (supabase: any, barberId: string, password: string) => {
+  if (!barberId) return null;
+  const { data } = await supabase.from("profiles")
+    .select("id, name, role, password, plano_ativo, broadcast_blocked").eq("id", barberId).maybeSingle();
+  if (!data || data.role !== "barber") return null;
+  if (data.password && data.password !== password) return null;
+  return data;
+};
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   try {
-    const { admin_user, admin_pass, title, body, request_id, audience } = await req.json();
+    const payload = await req.json();
+    const { admin_user, admin_pass, title, body, request_id, audience, mode } = payload;
 
-    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const supabase = createClient(supabaseUrl, supabaseKey);
+    const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
-    const { data: isAuthorized } = await supabase.rpc("admin_login", {
-      p_user: admin_user,
-      p_pass: admin_pass,
-    });
+    if (mode === "barber_status" || mode === "barber_broadcast") {
+      const barber = await getBarber(supabase, payload.barber_id, payload.barber_password);
+      if (!barber) return json({ error: "Acesso negado." }, 403);
+      const status = await getAvisoStatus(supabase, barber);
+      if (mode === "barber_status") return json(status);
 
+      const t = String(title || "").trim();
+      const b = String(body || "").trim();
+      if (!t || !b) return json({ error: "Preencha título e mensagem.", status }, 400);
+      if (t.length > AVISO_TITULO_MAX) return json({ error: `Título com no máximo ${AVISO_TITULO_MAX} caracteres.`, status }, 400);
+      if (b.length > AVISO_MENSAGEM_MAX) return json({ error: `Mensagem com no máximo ${AVISO_MENSAGEM_MAX} caracteres.`, status }, 400);
+      if (status.motivoBloqueio === "bloqueado") return json({ error: "Seus avisos foram bloqueados pelo administrador.", status }, 403);
+      if (status.motivoBloqueio === "plano") return json({ error: "Recurso disponível apenas no plano pago.", status }, 403);
+      if (status.restantes <= 0) return json({ error: "Você já usou todos os avisos desta semana.", status }, 429);
+
+      const bid = String(barber.id);
+      const [apps, mutes] = await Promise.all([
+        supabase.from("appointments").select("client_id").eq("barber_id", barber.id).not("client_id", "is", null),
+        supabase.from("broadcast_mutes").select("client_id").eq("barber_id", bid),
+      ]);
+      const silenciados = new Set((mutes.data || []).map((m: any) => String(m.client_id)));
+      const ids = [...new Set((apps.data || []).map((a: any) => String(a.client_id)))].filter((id) => !silenciados.has(id));
+
+      let tokens: string[] = [];
+      if (ids.length) {
+        const { data: profs } = await supabase.from("profiles").select("push_token, ios_push_token").in("id", ids);
+        tokens = tokensOf(profs);
+      }
+      const sent = await sendFcm(tokens, `${barber.name || "Seu profissional"}: ${t}`, b, { tipo: "aviso_profissional", barber_id: bid });
+
+      await supabase.from("push_requests").insert({
+        barber_id: barber.id, barber_name: barber.name, title: t, body: b,
+        status: "enviado", sent_at: new Date().toISOString(), sent_count: sent, recipients: ids.length,
+      });
+
+      return json({ success: true, sent, recipients: ids.length, status: await getAvisoStatus(supabase, barber) });
+    }
+
+    const { data: isAuthorized } = await supabase.rpc("admin_login", { p_user: admin_user, p_pass: admin_pass });
     if (!isAuthorized) throw new Error("Credenciais inválidas ou acesso não autorizado.");
 
     let tokens: string[] = [];
 
-    // Coleta o público-alvo correto
     if (audience?.type === "admin") {
       const { data: adminSet } = await supabase.from("admin_settings").select("value").eq("key", "admin_profile_id").single();
       if (adminSet?.value) {
         const { data: adminProf } = await supabase.from("profiles").select("push_token, ios_push_token").eq("id", adminSet.value).single();
-        if (adminProf?.push_token) tokens.push(adminProf.push_token);
-        if (adminProf?.ios_push_token) tokens.push(adminProf.ios_push_token);
+        tokens = tokensOf(adminProf ? [adminProf] : []);
       }
     } else if (audience?.type === "all_clients" || audience?.type === "all_barbers") {
       const roleTarget = audience.type === "all_clients" ? "client" : "barber";
       const { data: profiles } = await supabase.from("profiles").select("push_token, ios_push_token").eq("role", roleTarget);
-      profiles?.forEach((p) => {
-        if (p.push_token) tokens.push(p.push_token);
-        if (p.ios_push_token) tokens.push(p.ios_push_token);
-      });
+      tokens = tokensOf(profiles);
+    } else if (audience?.type === "hidden_barbers") {
+      let q = supabase.from("profiles").select("push_token, ios_push_token").eq("role", "barber").eq("is_visible", false);
+      if (Array.isArray(audience.ids) && audience.ids.length) q = q.in("id", audience.ids);
+      const { data: profiles } = await q;
+      tokens = tokensOf(profiles);
     } else if (audience?.type === "barber_clients" || request_id) {
       let targetBarberId = audience?.barber_id;
       if (request_id) {
@@ -48,54 +153,29 @@ serve(async (req) => {
         targetBarberId = reqData?.barber_id;
       }
       if (targetBarberId) {
-        const { data: apps } = await supabase.from("appointments").select("client_id").eq("barber_id", targetBarberId).not("client_id", "is", null);
-        if (apps && apps.length > 0) {
-          const clientIds = [...new Set(apps.map((a) => a.client_id))];
+        const [apps, mutes] = await Promise.all([
+          supabase.from("appointments").select("client_id").eq("barber_id", targetBarberId).not("client_id", "is", null),
+          supabase.from("broadcast_mutes").select("client_id").eq("barber_id", String(targetBarberId)),
+        ]);
+        const silenciados = new Set((mutes.data || []).map((m: any) => String(m.client_id)));
+        const clientIds = [...new Set((apps.data || []).map((a: any) => String(a.client_id)))].filter((id) => !silenciados.has(id));
+        if (clientIds.length) {
           const { data: clientProfiles } = await supabase.from("profiles").select("push_token, ios_push_token").in("id", clientIds);
-          clientProfiles?.forEach((p) => {
-            if (p.push_token) tokens.push(p.push_token);
-            if (p.ios_push_token) tokens.push(p.ios_push_token);
-          });
+          tokens = tokensOf(clientProfiles);
         }
       }
     }
 
-    tokens = [...new Set(tokens.filter(Boolean))];
-    let sentCount = 0;
+    const sentCount = await sendFcm(tokens, title, body);
 
-    // Dispara via Firebase Admin SDK
-    if (tokens.length > 0) {
-      if (!admin.apps.length) {
-        const serviceAccountRaw = Deno.env.get("FIREBASE_SERVICE_ACCOUNT");
-        if (!serviceAccountRaw) throw new Error("Secret FIREBASE_SERVICE_ACCOUNT ausente.");
-        
-        admin.initializeApp({
-          credential: admin.credential.cert(JSON.parse(serviceAccountRaw)),
-        });
-      }
-
-      const fcmResponse = await admin.messaging().sendEachForMulticast({
-        notification: { title, body },
-        tokens: tokens,
-      });
-
-      sentCount = fcmResponse.successCount;
-    }
-
-    // Atualiza fila
     if (request_id) {
       await supabase.from("push_requests")
         .update({ status: "enviado", sent_at: new Date().toISOString(), sent_count: sentCount })
         .eq("id", request_id);
     }
 
-    return new Response(JSON.stringify({ success: true, sent: sentCount }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-
+    return json({ success: true, sent: sentCount });
   } catch (error: any) {
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return json({ error: error.message }, 400);
   }
 });
