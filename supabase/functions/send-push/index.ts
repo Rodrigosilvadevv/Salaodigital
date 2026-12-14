@@ -25,24 +25,79 @@ const tokensOf = (rows: any[] | null | undefined) => {
 };
 
 let lastErrors: string[] = [];
+
+const APNS_TOKEN_RE = /^[0-9a-f]{64}$/i;
+const APNS_TOPIC = Deno.env.get("APNS_BUNDLE_ID") || "com.barber.SalaoDigital";
+let apnsJwt: { token: string; at: number } | null = null;
+
+const getApnsJwt = async () => {
+  const now = Math.floor(Date.now() / 1000);
+  if (apnsJwt && now - apnsJwt.at < 3000) return apnsJwt.token;
+  const keyId = Deno.env.get("APNS_KEY_ID");
+  const teamId = Deno.env.get("APNS_TEAM_ID");
+  const p8 = (Deno.env.get("APNS_KEY_P8") || "").replace(/\\n/g, "\n");
+  if (!keyId || !teamId || !p8) throw new Error("apns/secrets-ausentes");
+  const { SignJWT, importPKCS8 } = await import("npm:jose@5.9.6");
+  const key = await importPKCS8(p8, "ES256");
+  const token = await new SignJWT({}).setProtectedHeader({ alg: "ES256", kid: keyId }).setIssuer(teamId).setIssuedAt(now).sign(key);
+  apnsJwt = { token, at: now };
+  return token;
+};
+
+const sendApnsOne = async (deviceToken: string, title: string, body: string, data: Record<string, string>, jwt: string) => {
+  const payload = JSON.stringify({ aps: { alert: { title, body }, sound: "default" }, ...data });
+  const headers = {
+    authorization: `bearer ${jwt}`, "apns-topic": APNS_TOPIC, "apns-push-type": "alert", "apns-priority": "10",
+    "content-type": "application/json",
+  };
+  let r = await fetch(`https://api.push.apple.com/3/device/${deviceToken}`, { method: "POST", headers, body: payload });
+  if (r.status === 400) {
+    const t = await r.text();
+    if (t.includes("BadDeviceToken")) {
+      r = await fetch(`https://api.sandbox.push.apple.com/3/device/${deviceToken}`, { method: "POST", headers, body: payload });
+    } else {
+      throw new Error(`apns/${JSON.parse(t || "{}").reason || r.status}`);
+    }
+  }
+  if (r.status !== 200) {
+    let reason = String(r.status);
+    try { reason = (await r.json()).reason || reason; } catch (_) {}
+    throw new Error(`apns/${reason}`);
+  }
+};
+
 const sendFcm = async (tokens: string[], title: string, body: string, data: Record<string, string> = {}) => {
   tokens = [...new Set(tokens.filter(Boolean))];
   lastErrors = [];
   if (!tokens.length) return 0;
-  if (!admin.apps.length) {
-    const raw = Deno.env.get("FIREBASE_SERVICE_ACCOUNT");
-    if (!raw) throw new Error("Secret FIREBASE_SERVICE_ACCOUNT ausente.");
-    admin.initializeApp({ credential: admin.credential.cert(JSON.parse(raw)) });
-  }
+  const apnsTokens = tokens.filter((t) => APNS_TOKEN_RE.test(t));
+  const fcmTokens = tokens.filter((t) => !APNS_TOKEN_RE.test(t));
   let sent = 0;
-  for (let i = 0; i < tokens.length; i += 500) {
-    const r = await admin.messaging().sendEachForMulticast({
-      notification: { title, body }, data, tokens: tokens.slice(i, i + 500),
-      android: { priority: "high", notification: { sound: "default", channelId: "salao_digital_notifications_v2" } },
-      apns: { payload: { aps: { sound: "default" } } },
-    });
-    sent += r.successCount;
-    r.responses.forEach((x: any) => { if (!x.success && x.error) lastErrors.push(x.error.code || x.error.message); });
+
+  if (apnsTokens.length) {
+    try {
+      const jwt = await getApnsJwt();
+      const results = await Promise.allSettled(apnsTokens.map((t) => sendApnsOne(t, title, body, data, jwt)));
+      results.forEach((x) => { if (x.status === "fulfilled") sent++; else lastErrors.push(String(x.reason?.message || x.reason)); });
+    } catch (e: any) {
+      apnsTokens.forEach(() => lastErrors.push(String(e?.message || e)));
+    }
+  }
+
+  if (fcmTokens.length) {
+    if (!admin.apps.length) {
+      const raw = Deno.env.get("FIREBASE_SERVICE_ACCOUNT");
+      if (!raw) throw new Error("Secret FIREBASE_SERVICE_ACCOUNT ausente.");
+      admin.initializeApp({ credential: admin.credential.cert(JSON.parse(raw)) });
+    }
+    for (let i = 0; i < fcmTokens.length; i += 500) {
+      const r = await admin.messaging().sendEachForMulticast({
+        notification: { title, body }, data, tokens: fcmTokens.slice(i, i + 500),
+        android: { priority: "high", notification: { sound: "default", channelId: "salao_digital_notifications_v2" } },
+      });
+      sent += r.successCount;
+      r.responses.forEach((x: any) => { if (!x.success && x.error) lastErrors.push(x.error.code || x.error.message); });
+    }
   }
   return sent;
 };
