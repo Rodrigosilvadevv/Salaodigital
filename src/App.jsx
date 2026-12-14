@@ -477,10 +477,17 @@ const MONTH_NAMES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julh
 const getDaysInMonth = (year,month) => new Date(year,month+1,0).getDate();
 const formatDate = (year,month,day) => `${year}-${String(month+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
 const calculateDistance = (lat1,lon1,lat2,lon2) => {
+  lat1=Number(lat1); lon1=Number(lon1); lat2=Number(lat2); lon2=Number(lon2);
   if (!lat1||!lon1||!lat2||!lon2) return null;
   const R=6371,dLat=(lat2-lat1)*(Math.PI/180),dLon=(lon2-lon1)*(Math.PI/180);
   const a=Math.sin(dLat/2)**2+Math.cos(lat1*(Math.PI/180))*Math.cos(lat2*(Math.PI/180))*Math.sin(dLon/2)**2;
-  return parseFloat((R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a))).toFixed(1));
+  return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+};
+const formatDistance = (km) => {
+  if (km === null || km === undefined || isNaN(km)) return null;
+  if (km < 1) return `${Math.max(10, Math.round(km * 1000 / 10) * 10)} m`;
+  if (km < 10) return `${km.toFixed(1).replace('.', ',')} km`;
+  return `${Math.round(km)} km`;
 };
 
 // ─── BADGES & RATINGS ─────────────────────────────────────────────────────────
@@ -1263,6 +1270,7 @@ const AdminDashboard = () => {
   const NAV = [
     { id: 'financial', label: 'Financeiro', icon: <DollarSign size={16}/> },
     { id: 'newusers', label: 'Novos Usuários', icon: <UserPlus size={16}/> },
+    { id: 'banners', label: 'Banners', icon: <Image size={16}/> },
     { id: 'operations', label: 'Operações', icon: <BarChart2 size={16}/> },
     { id: 'crm', label: 'CRM', icon: <Users size={16}/> },
     { id: 'realtime', label: 'Tempo Real', icon: <Activity size={16}/> },
@@ -1623,6 +1631,8 @@ const AdminDashboard = () => {
             </div>
           </div>
         )}
+
+        {activeSection === 'banners' && <AdminBannersManager invokeAdmin={invokeAdmin}/>}
 
         {/* ── NOTIFICAÇÕES PUSH ── */}
         {activeSection === 'push' && (
@@ -2027,16 +2037,148 @@ const PrivacyModal = ({ isOpen, onClose }) => {
   );
 };
 
-// ─── WELCOME POPUP ────────────────────────────────────────────────────────────
-const WelcomePopup = ({ onClose }) => (
-  <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
-    <div className="absolute inset-0 bg-slate-900/80 backdrop-blur-md" onClick={onClose}/>
-    <div className="relative bg-white w-full max-w-[360px] h-[70vh] rounded-[3rem] overflow-hidden shadow-2xl flex flex-col">
-      <div className="flex-1 w-full overflow-hidden"><img src={imgPopup} alt="Bem-vindo" className="w-full h-full object-cover"/></div>
-      <div className="p-6 bg-white w-full flex items-center justify-center"><Button variant="secondary" onClick={onClose} className="w-full py-4 text-lg shadow-xl shadow-blue-600/20">Começar Agora</Button></div>
+const BANNER_PLACEMENTS = [
+  { id: 'home_gallery', label: 'Galeria da tela inicial do cliente', hint: 'Imagens horizontais (ideal 1200×800)' },
+  { id: 'welcome_popup', label: 'Popup de boas-vindas', hint: 'Imagem em pé (ideal 720×1080). Só a primeira ativa aparece.' },
+];
+
+const useBanners = (placement) => {
+  const [banners, setBanners] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    supabase.from('app_banners').select('id,image_url,link_url').eq('placement', placement).eq('active', true)
+      .order('sort_order', { ascending: true }).order('created_at', { ascending: true })
+      .then(({ data, error }) => { if (alive) setBanners(error ? [] : (data || [])); });
+    return () => { alive = false; };
+  }, [placement]);
+  return banners;
+};
+
+const openBannerLink = (url) => {
+  if (!url) return;
+  const u = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+  window.open(u, '_blank');
+};
+
+const AdminBannersManager = ({ invokeAdmin }) => {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState('');
+  const [linkDraft, setLinkDraft] = useState({});
+
+  const load = async () => {
+    setLoading(true);
+    const { data, error } = await supabase.from('app_banners').select('*').order('placement').order('sort_order', { ascending: true }).order('created_at', { ascending: true });
+    if (error) alert('Tabela de banners não encontrada. Rode o arquivo supabase/banners.sql no Supabase.\n\n' + error.message);
+    setItems(data || []);
+    setLoading(false);
+  };
+  useEffect(() => { load(); }, []);
+
+  const upload = async (placement, file) => {
+    if (!file) return;
+    setUploading(placement);
+    try {
+      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase();
+      const fileName = `banner-${placement}-${Date.now()}.${ext}`;
+      const { error: upErr } = await supabase.storage.from('barber-photos').upload(fileName, await file.arrayBuffer(), { contentType: file.type || 'image/jpeg' });
+      if (upErr) throw upErr;
+      const url = supabase.storage.from('barber-photos').getPublicUrl(fileName).data.publicUrl;
+      await invokeAdmin('admin-banners', { action: 'insert', placement, image_url: url });
+      await load();
+    } catch (e) { alert('Erro ao enviar: ' + e.message); }
+    setUploading('');
+  };
+
+  const patch = async (id, values) => {
+    try { await invokeAdmin('admin-banners', { action: 'update', id, values }); }
+    catch (e) { alert('Erro: ' + e.message); return; }
+    setItems(prev => prev.map(i => i.id === id ? { ...i, ...values } : i));
+  };
+
+  const remove = async (b) => {
+    if (!window.confirm('Apagar este banner? Ele some do app na hora.')) return;
+    try { await invokeAdmin('admin-banners', { action: 'delete', id: b.id }); }
+    catch (e) { alert('Erro: ' + e.message); return; }
+    setItems(prev => prev.filter(i => i.id !== b.id));
+  };
+
+  const move = async (placement, idx, dir) => {
+    const list = items.filter(i => i.placement === placement);
+    const j = idx + dir;
+    if (j < 0 || j >= list.length) return;
+    const ids = list.map(x => x.id);
+    [ids[idx], ids[j]] = [ids[j], ids[idx]];
+    try { await invokeAdmin('admin-banners', { action: 'reorder', order: ids }); }
+    catch (e) { alert('Erro: ' + e.message); }
+    load();
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-black text-white flex items-center gap-2"><Image size={20} className="text-pink-400"/> Banners do app</h2>
+        <button onClick={load} className="p-2 bg-slate-800 rounded-lg text-slate-300">{loading ? <Loader2 size={15} className="animate-spin"/> : <RefreshCw size={15}/>}</button>
+      </div>
+      <p className="text-[11px] text-slate-400">As mudanças aparecem para os clientes na próxima vez que abrirem o app. Sem nenhum banner ativo, o app mostra as imagens padrão.</p>
+      {BANNER_PLACEMENTS.map(pl => {
+        const list = items.filter(i => i.placement === pl.id);
+        return (
+          <div key={pl.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+            <div>
+              <p className="text-sm font-black text-white">{pl.label}</p>
+              <p className="text-[10px] text-slate-400">{pl.hint}</p>
+            </div>
+            {list.length === 0 && !loading && <p className="text-xs text-slate-500">Nenhum banner. O app está usando a imagem padrão.</p>}
+            {list.map((b, idx) => (
+              <div key={b.id} className={`bg-slate-800 rounded-xl p-3 space-y-2 ${b.active ? '' : 'opacity-50'}`}>
+                <div className="flex gap-3">
+                  <img src={b.image_url} alt="" className="w-24 h-16 object-cover rounded-lg flex-shrink-0 bg-slate-700"/>
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button onClick={() => patch(b.id, { active: !b.active })} className={`px-2 py-1 rounded-lg text-[10px] font-black ${b.active ? 'bg-green-900/50 text-green-300' : 'bg-slate-700 text-slate-300'}`}>{b.active ? 'Ativo' : 'Desativado'}</button>
+                      <button onClick={() => move(pl.id, idx, -1)} disabled={idx === 0} className="p-1 rounded-lg bg-slate-700 text-slate-300 disabled:opacity-30"><ChevronLeft size={14}/></button>
+                      <button onClick={() => move(pl.id, idx, 1)} disabled={idx === list.length - 1} className="p-1 rounded-lg bg-slate-700 text-slate-300 disabled:opacity-30"><ChevronRight size={14}/></button>
+                      <button onClick={() => remove(b)} className="p-1 rounded-lg bg-red-900/40 text-red-300 ml-auto"><Trash2 size={14}/></button>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input value={linkDraft[b.id] ?? b.link_url ?? ''} onChange={e => setLinkDraft(d => ({ ...d, [b.id]: e.target.value }))} placeholder="Link ao tocar (opcional)"
+                        className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] text-white outline-none"/>
+                      {(linkDraft[b.id] !== undefined && linkDraft[b.id] !== (b.link_url || '')) && (
+                        <button onClick={() => patch(b.id, { link_url: linkDraft[b.id].trim() || null })} className="px-2 rounded-lg bg-blue-600 text-white text-[10px] font-black">Salvar</button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+            <label className={`w-full py-3 rounded-xl font-black text-sm flex items-center justify-center gap-2 cursor-pointer ${uploading === pl.id ? 'bg-slate-700 text-slate-300' : 'bg-pink-600 text-white'}`}>
+              {uploading === pl.id ? <><Loader2 size={16} className="animate-spin"/> Enviando…</> : <><Plus size={16}/> Adicionar imagem</>}
+              <input type="file" accept="image/*" className="hidden" disabled={!!uploading} onChange={e => { upload(pl.id, e.target.files?.[0]); e.target.value = ''; }}/>
+            </label>
+          </div>
+        );
+      })}
     </div>
-  </div>
-);
+  );
+};
+
+// ─── WELCOME POPUP ────────────────────────────────────────────────────────────
+const WelcomePopup = ({ onClose }) => {
+  const banners = useBanners('welcome_popup');
+  const b = banners && banners[0];
+  return (
+    <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-slate-900/80 backdrop-blur-md" onClick={onClose}/>
+      <div className="relative bg-white w-full max-w-[360px] h-[70vh] rounded-[3rem] overflow-hidden shadow-2xl flex flex-col">
+        <div className="flex-1 w-full overflow-hidden" onClick={() => b?.link_url && openBannerLink(b.link_url)}>
+          {banners === null ? <div className="w-full h-full bg-slate-100 animate-pulse"/> : <img src={b?.image_url || imgPopup} alt="Bem-vindo" className="w-full h-full object-cover"/>}
+        </div>
+        <div className="p-6 bg-white w-full flex items-center justify-center"><Button variant="secondary" onClick={onClose} className="w-full py-4 text-lg shadow-xl shadow-blue-600/20">Começar Agora</Button></div>
+      </div>
+    </div>
+  );
+};
 
 // ─── GUEST MODE MODAL ─────────────────────────────────────────────────────────
 const GuestModeModal = ({ isOpen, onClose, onSelectGuestMode }) => {
@@ -3844,6 +3986,7 @@ const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
           </div>
           <h1 className="text-white font-black text-3xl leading-tight mb-1 mt-1">{barber.name}</h1>
           {barber.bio&&<p className="text-white/80 text-sm font-bold italic mb-2">"{barber.bio}"</p>}
+          {barber.distanceLabel&&<p className="inline-flex items-center gap-1 bg-blue-600 text-white text-xs font-black px-3 py-1 rounded-full mb-2"><MapPin size={12}/>{barber.distanceLabel}</p>}
           {barber.address&&<p className="text-white/60 text-xs flex items-center justify-center gap-1 mb-3"><MapPin size={11}/>{barber.address}</p>}
 
           {/* Tags do admin + selos */}
@@ -4415,13 +4558,37 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
     catch (error) { alert("Erro ao excluir. Tente novamente."); }
   };
 
-  useEffect(() => {
-    if ("geolocation" in navigator) navigator.geolocation.getCurrentPosition(
-      pos => setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      err => console.error(err.message),
-      { enableHighAccuracy: true }
-    );
+  const homeBanners = useBanners('home_gallery');
+  const [geoStatus, setGeoStatus] = useState('loading');
+  const requestLocation = useCallback(() => {
+    if (!('geolocation' in navigator)) { setGeoStatus('unavailable'); return; }
+    setGeoStatus('loading');
+    const ok = pos => { setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }); setGeoStatus('ok'); };
+    navigator.geolocation.getCurrentPosition(ok, err => {
+      console.warn('GPS:', err.message);
+      navigator.geolocation.getCurrentPosition(ok, err2 => {
+        setGeoStatus(err2.code === 1 ? 'denied' : 'error');
+      }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+    }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
   }, []);
+  useEffect(() => { requestLocation(); }, [requestLocation]);
+
+  const LocationBanner = () => {
+    if (geoStatus === 'ok') return null;
+    if (geoStatus === 'loading') return (
+      <div className="flex items-center gap-2 bg-blue-50 border border-blue-200 rounded-2xl px-4 py-3 text-xs font-bold text-blue-700"><Loader2 size={14} className="animate-spin" /> Buscando sua localização para mostrar quem está mais perto…</div>
+    );
+    return (
+      <button onClick={requestLocation} className="w-full flex items-center gap-3 bg-blue-600 text-white rounded-2xl px-4 py-3 text-left active:scale-[0.98] transition-all shadow-md">
+        <MapPin size={20} className="flex-shrink-0" />
+        <span className="flex-1">
+          <span className="block text-sm font-black">Ativar localização</span>
+          <span className="block text-[11px] font-bold text-white/90">{geoStatus === 'denied' ? 'Permita a localização nas configurações do celular e toque aqui de novo' : 'Toque para ver a distância de cada profissional'}</span>
+        </span>
+        <ChevronRight size={18} />
+      </button>
+    );
+  };
 
   useEffect(() => {
     if (user?.id && !user?.isGuest) setupPushNotifications(user.id);
@@ -4451,8 +4618,8 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
 
   const processedBarbers = useMemo(() => (barbers || []).filter(b => b.is_visible).map(b => {
     const dist = calculateDistance(userCoords?.lat, userCoords?.lng, b.latitude, b.longitude);
-    const label = dist !== null ? (dist < 1 ? `${Math.floor(dist * 1000)} m` : `${dist.toFixed(1)} km`) : null;
-    return { ...b, distance: dist, distanceLabel: label };
+    const label = formatDistance(dist);
+    return { ...b, distance: dist, distanceLabel: label ? `${label} de você` : null };
   }).sort((a, b) => { if (a.distance === null) return 1; if (b.distance === null) return -1; return a.distance - b.distance; }), [barbers, userCoords]);
 
   const featuredPros = useMemo(() => {
@@ -4766,7 +4933,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                   <div className="w-11 h-11 bg-white/25 rounded-2xl flex items-center justify-center text-2xl">🪙</div>
                   <div>
                     <p className="text-white font-black text-sm">Suas moedas</p>
-                    <p className="text-white/80 text-[10px] font-bold">Cada corte vale 1 moeda</p>
+                    <p className="text-white/80 text-[10px] font-bold">{coinsByPro[0] && bestCoins > 0 ? `${bestCoins} com ${coinsByPro[0].name} · só vale com ele(a)` : 'Cada corte vale 1 moeda com aquele profissional'}</p>
                   </div>
                 </div>
                 <p className="text-white font-black text-3xl">{totalCoins}</p>
@@ -4783,11 +4950,12 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
             <section>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 px-1">Galeria</p>
               <div className="flex gap-3 overflow-x-auto pb-2 -mx-5 px-5 snap-x">
-                {[imgMp, imgMao].map((img, i) => (
-                  <div key={i} className="snap-start w-[280px] h-[190px] bg-slate-200 rounded-3xl overflow-hidden flex-shrink-0 shadow-md">
-                    <img src={img} alt="Galeria" className="w-full h-full object-cover" />
+                {(homeBanners && homeBanners.length ? homeBanners : homeBanners === null ? [] : [{ id: 'f1', image_url: imgMp }, { id: 'f2', image_url: imgMao }]).map((bn) => (
+                  <div key={bn.id} onClick={() => openBannerLink(bn.link_url)} className={`snap-start w-[280px] h-[190px] bg-slate-200 rounded-3xl overflow-hidden flex-shrink-0 shadow-md ${bn.link_url ? 'cursor-pointer active:scale-[0.98] transition-all' : ''}`}>
+                    <img src={bn.image_url} alt="Galeria" className="w-full h-full object-cover" />
                   </div>
                 ))}
+                {homeBanners === null && <div className="snap-start w-[280px] h-[190px] bg-slate-200 rounded-3xl flex-shrink-0 animate-pulse" />}
               </div>
             </section>
 
@@ -4838,10 +5006,11 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
               )
             ) : (
               <div className="space-y-2.5">
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">Perto de você</p>
+                <LocationBanner />
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1 flex items-center gap-1"><MapPin size={10} /> {geoStatus === 'ok' ? 'Mais perto de você primeiro' : 'Profissionais'}</p>
                 {processedBarbers.length === 0
                   ? <p className="text-center text-slate-400 text-sm py-10">Nenhum profissional disponível ainda.</p>
-                  : processedBarbers.slice(0, 8).map((b, i) => renderProRow(b, i))}
+                  : processedBarbers.slice(0, 30).map((b, i) => renderProRow(b, i))}
               </div>
             )}
           </div>
@@ -4857,8 +5026,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                 <p className="text-5xl font-black my-1">{totalCoins}</p>
                 <p className="text-white/90 text-xs font-bold">
                   {totalCoins === 0 ? 'Faça seu primeiro corte e comece a juntar'
-                    : totalCoinsValue > 0 ? `Equivale a ${brlMoney(totalCoinsValue)} em cortes`
-                    : 'Cada profissional define quanto vale a moeda dele'}
+                    : 'Cada moeda só pode ser usada com o profissional que deu'}
                 </p>
                 {pendingCoins > 0 && (
                   <span className="inline-block mt-3 bg-white/25 rounded-full px-3 py-1 text-[10px] font-black">
@@ -4926,6 +5094,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                             <p className="text-[10px] text-slate-400 font-bold">
                               {p.coinValue > 0 ? `Cada moeda vale ${brlMoney(p.coinValue)}` : 'Valor da moeda ainda não definido'}
                             </p>
+                            <p className="text-[10px] text-amber-600 font-black">🔒 Só vale com {p.name.split(' ')[0]}</p>
                             {p.subCoins > 0 && (
                               <p className="text-[10px] text-purple-600 font-bold">💎 {p.subCoins} {p.subCoins === 1 ? 'moeda' : 'moedas'} da assinatura</p>
                             )}
@@ -4944,7 +5113,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                         )}
                         <button onClick={handleRedeemFake} disabled={!canRedeem}
                           className={`w-full py-3 rounded-xl text-xs font-black transition-all ${p.coinValue > 0 ? '' : 'mt-3 '}${canRedeem ? 'bg-amber-500 text-white active:scale-95 shadow-md shadow-amber-100' : 'bg-slate-100 text-slate-400 cursor-not-allowed'}`}>
-                          {canRedeem ? '🎁 Trocar por um corte' : `Faltam ${COIN_COST_FREE_CUT - p.coins} para trocar`}
+                          {canRedeem ? `🎁 Trocar por um corte com ${p.name.split(' ')[0]}` : `Faltam ${COIN_COST_FREE_CUT - p.coins} para trocar com ${p.name.split(' ')[0]}`}
                         </button>
                         {p.barber && (
                           <button onClick={() => openProfile(p.barber, 'wallet')} className="w-full mt-2 text-[10px] font-black text-blue-600 py-1">Ver perfil</button>
@@ -5088,6 +5257,8 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
             {step === 2 && (
               <div className="relative">
                 <div className="pb-24">
+                  <div className="mb-3"><LocationBanner /></div>
+                  {geoStatus === 'ok' && <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1 mb-2 flex items-center gap-1"><MapPin size={10} /> Mais perto de você primeiro</p>}
                   {(() => {
                     const list = processedBarbers.filter(b => b.my_services?.some(s => s.id === bookingData.service?.id));
                     if (list.length === 0) return (
@@ -5111,7 +5282,9 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                               <p className="font-black text-sm truncate w-full text-center text-slate-900 mt-1" style={isSel ? undefined : dk}>{b.name}</p>
                               <div className="mt-1"><StarRating rating={getBarberRating(b)} /></div>
                               <BadgeList barber={b} small />
-                              {b.distanceLabel && <p className="text-[10px] text-blue-600 font-black flex items-center gap-1 mt-1.5"><MapPin size={10} />{b.distanceLabel}</p>}
+                              {b.distanceLabel
+                                ? <p className="mt-1.5 px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-black flex items-center gap-1"><MapPin size={10} />{b.distanceLabel}</p>
+                                : (b.latitude ? null : <p className="text-[9px] text-slate-400 font-bold mt-1.5">Sem endereço no mapa</p>)}
                               <p className="mt-2 text-green-600 font-black text-base">R$ {displayPrice}</p>
                               <button onClick={(e) => { e.stopPropagation(); openProfile(b, 'booking'); }}
                                 className="mt-2.5 w-full py-2 rounded-xl bg-blue-50 text-blue-600 text-[10px] font-black uppercase tracking-tight flex items-center justify-center gap-1 active:scale-95 transition-all">
@@ -6911,7 +7084,8 @@ const BarberBroadcastCard = ({ me, isGuest }) => {
       if (error) { try { j = (await error.context?.json?.()) || {}; } catch (_) {} }
       if (j.status) setStatus(j.status);
       if (error || j.error) throw new Error(j.error || error?.message || 'Erro ao enviar');
-      setFeedback(`✓ Aviso enviado para ${j.recipients} cliente(s).`);
+      const qtd = Number.isFinite(Number(j.recipients)) ? Number(j.recipients) : null;
+      setFeedback(qtd === null ? '✓ Aviso enviado!' : qtd === 0 ? '✓ Aviso enviado. Você ainda não tem clientes com notificação ativada.' : `✓ Aviso enviado para ${qtd} ${qtd === 1 ? 'cliente' : 'clientes'}.`);
       setTitle(''); setMessage('');
     } catch (e) {
       setFeedback('Erro: ' + e.message);
