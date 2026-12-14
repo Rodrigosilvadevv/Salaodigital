@@ -22,9 +22,11 @@ import {
 
 
 import { PushNotifications } from '@capacitor/push-notifications';
-PushNotifications.addListener('pushNotificationReceived', (notification) => {
-  console.log('Notificação Push recebida:', notification);
-});
+if (Capacitor.isNativePlatform()) {
+  PushNotifications.addListener('pushNotificationReceived', (notification) => {
+    console.log('Notificação Push recebida:', notification);
+  });
+}
 
 const APP_VERSION = 'v6.2';
 
@@ -3759,11 +3761,76 @@ const dateLabel = (dateStr) => {
   return `${wd} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`;
 };
 
+const coinDiscountFor = (coins, coinValue, price) => {
+  const c = Math.max(0, Math.floor(Number(coins) || 0));
+  const v = Number(coinValue) || 0;
+  const p = Number(price) || 0;
+  if (!c || !v || !p) return { coinsUsed: 0, discount: 0 };
+  const coinsUsed = Math.min(c, Math.ceil(p / v));
+  const discount = Math.min(p, Math.round(coinsUsed * v * 100) / 100);
+  return { coinsUsed, discount };
+};
+
+const fetchCoinsWithBarber = async (clientId, barberId) => {
+  if (!clientId || !barberId) return 0;
+  const [apps, subs] = await Promise.all([
+    supabase.from('appointments').select('status, coins_used').eq('client_id', clientId).eq('barber_id', barberId),
+    supabase.from('subscriptions').select('coins_earned').eq('client_id', clientId).eq('barber_id', barberId),
+  ]);
+  const rows = apps.data || [];
+  const earned = rows.filter(a => a.status === 'confirmed').length + (subs.data || []).reduce((t, x) => t + (Number(x.coins_earned) || 0), 0);
+  const used = rows.filter(a => a.status !== 'rejected' && a.status !== 'cancelled').reduce((t, a) => t + (Number(a.coins_used) || 0), 0);
+  return Math.max(0, earned - used);
+};
+
+const PaymentChoice = ({ coins, coinValue, price, useCoins, onChange, barberName }) => {
+  const { coinsUsed, discount } = coinDiscountFor(coins, coinValue, price);
+  const canUse = coinsUsed > 0;
+  const total = Math.max(0, (Number(price) || 0) - (useCoins ? discount : 0));
+  const first = (barberName || 'o profissional').split(' ')[0];
+  return (
+    <div className="space-y-2">
+      <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">Pagamento</p>
+      <div className="flex items-center gap-3 p-3 rounded-2xl border-2 border-blue-500 bg-blue-50">
+        <span className="text-2xl">💵</span>
+        <div className="flex-1">
+          <p className="text-sm font-black text-slate-900">Pagar no local</p>
+          <p className="text-[11px] text-slate-500 font-bold">Você paga direto para {first} no dia do atendimento</p>
+        </div>
+        <Check size={18} className="text-blue-600"/>
+      </div>
+      <button type="button" onClick={() => canUse && onChange(!useCoins)} disabled={!canUse}
+        className={`w-full flex items-center gap-3 p-3 rounded-2xl border-2 text-left transition-all ${useCoins ? 'border-amber-500 bg-amber-50' : 'border-slate-200 bg-white'} ${canUse ? 'active:scale-[0.98]' : 'opacity-60'}`}>
+        <span className="text-2xl">🪙</span>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-black text-slate-900">Usar minhas moedas</p>
+          <p className="text-[11px] text-slate-500 font-bold">
+            {!coins ? `Você ainda não tem moedas com ${first}`
+              : !Number(coinValue) ? `${first} ainda não definiu o valor da moeda`
+              : `${coins} ${coins === 1 ? 'moeda' : 'moedas'} com ${first} · usa ${coinsUsed} = −R$ ${discount.toFixed(2).replace('.', ',')}`}
+          </p>
+        </div>
+        <span className={`w-12 h-6 rounded-full p-1 flex-shrink-0 transition-colors ${useCoins ? 'bg-amber-500' : 'bg-slate-300'}`}>
+          <span className={`block w-4 h-4 bg-white rounded-full transition-transform ${useCoins ? 'translate-x-6' : 'translate-x-0'}`}/>
+        </span>
+      </button>
+      <div className="flex justify-between items-center px-1 pt-1">
+        <span className="text-xs font-bold text-slate-500">Total a pagar no local</span>
+        <span className="text-lg font-black text-green-600">R$ {total.toFixed(2).replace('.', ',')}</span>
+      </div>
+    </div>
+  );
+};
+
 // [AJUSTE 1] novas props: embedded (dentro do app) e clientUser (cliente logado)
 const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
   const [bookStep,setBookStep]=useState(0), [selectedServices,setSelectedServices]=useState([]), [selectedDate,setSelectedDate]=useState(null), [selectedTime,setSelectedTime]=useState(null), [clientName,setClientName]=useState(''), [clientPhone,setClientPhone]=useState(''), [submitting,setSubmitting]=useState(false), [copied,setCopied]=useState(false);
   const [menuProducts,setMenuProducts]=useState([]), [menuCategories,setMenuCategories]=useState([]);
   const [lightbox,setLightbox]=useState(null);
+  const [useCoinsPub,setUseCoinsPub]=useState(false);
+  const [coinsPub,setCoinsPub]=useState(0);
+  const isLoggedClient = !!(clientUser && !clientUser.isGuest && clientUser.id);
+  useEffect(()=>{ if (isLoggedClient) fetchCoinsWithBarber(clientUser.id, barber.id).then(setCoinsPub); },[isLoggedClient, clientUser?.id, barber.id]);
   const [appPrompt,setAppPrompt]=useState(null); // null | 'start' | 'finish'
   const panelRef=useRef(null);
   const rating=getBarberRating(barber), badges=getBadges(barber), workPhotos=barber.work_photos||[];
@@ -3917,7 +3984,7 @@ const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
   };
 
   const handleSubmitBooking=async()=>{
-    if (!clientName.trim()||!clientPhone.trim()) { alert('Preencha seu nome e WhatsApp.'); return; }
+    if (!isLoggedClient && (!clientName.trim()||!clientPhone.trim())) { alert('Preencha seu nome e WhatsApp.'); return; }
     if (selectedServices.length===0||!selectedDate||!selectedTime) { alert('Escolha serviço, data e horário.'); return; }
     setSubmitting(true);
     try {
@@ -3926,12 +3993,16 @@ const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
       const blocks = GLOBAL_TIME_SLOTS.slice(startIdx, startIdx + slotsNeeded);
       // [AJUSTE 4] liga o agendamento ao cliente logado (é isso que conta as moedas)
       const autoStatus = await getAutoStatus(barber, (clientUser&&!clientUser.isGuest)?clientUser.id:null, clientPhone.trim());
-      const base = { date:selectedDate, barber_id:barber.id, client_id:(clientUser&&!clientUser.isGuest)?clientUser.id:null, client_name:clientName.trim(), phone:clientPhone.trim(), status:autoStatus };
+      const nm = isLoggedClient ? (clientUser.name || clientName || 'Cliente') : clientName.trim();
+      const ph = isLoggedClient ? (clientUser.phone || clientPhone || '') : clientPhone.trim();
+      const base = { date:selectedDate, barber_id:barber.id, client_id:isLoggedClient?clientUser.id:null, client_name:nm, phone:ph, status:autoStatus };
+      const pay = (isLoggedClient && useCoinsPub) ? coinDiscountFor(coinsPub, barber.coin_value, totalPrice) : { coinsUsed: 0, discount: 0 };
       const rows = blocks.map((t,i)=>({
         ...base,
         time: t,
         service_name: i===0 ? servicesLabel : `${servicesLabel} (continuação)`,
-        price: i===0 ? totalPrice : 0
+        price: i===0 ? totalPrice : 0,
+        ...(i===0 ? { payment_method: 'local', coins_used: pay.coinsUsed, coin_discount: pay.discount } : {})
       }));
       const {error}=await supabase.from('appointments').insert(rows);
       if (error) throw error;
@@ -4113,8 +4184,17 @@ const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
                       <p className="font-black text-green-600 text-lg">R$ {totalPrice}</p>
                     </div>
                   </div>
-                  <div><label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1">Seu nome</label><input type="text" value={clientName} onChange={e=>setClientName(e.target.value)} placeholder="Nome e sobrenome" className="w-full bg-slate-50 border-2 border-slate-200 rounded-2xl px-4 py-3 text-sm outline-none focus:border-slate-400 transition-colors"/></div>
-                  <div><label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1">WhatsApp</label><input type="tel" value={clientPhone} onChange={e=>setClientPhone(applyPhoneMask(e.target.value))} placeholder="(41) 99999-9999" className="w-full bg-slate-50 border-2 border-slate-200 rounded-2xl px-4 py-3 text-sm outline-none focus:border-slate-400 transition-colors"/></div>
+                  {isLoggedClient ? (
+                    <>
+                      <div className="flex items-center gap-2 px-1"><User size={14} className="text-slate-400"/><p className="text-xs font-bold text-slate-500">Agendando como <span className="text-slate-900 font-black">{clientUser.name || 'você'}</span></p></div>
+                      <PaymentChoice coins={coinsPub} coinValue={barber.coin_value} price={totalPrice} useCoins={useCoinsPub} onChange={setUseCoinsPub} barberName={barber.name}/>
+                    </>
+                  ) : (
+                    <>
+                      <div><label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1">Seu nome</label><input type="text" value={clientName} onChange={e=>setClientName(e.target.value)} placeholder="Nome e sobrenome" className="w-full bg-slate-50 border-2 border-slate-200 rounded-2xl px-4 py-3 text-sm outline-none focus:border-slate-400 transition-colors"/></div>
+                      <div><label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1">WhatsApp</label><input type="tel" value={clientPhone} onChange={e=>setClientPhone(applyPhoneMask(e.target.value))} placeholder="(41) 99999-9999" className="w-full bg-slate-50 border-2 border-slate-200 rounded-2xl px-4 py-3 text-sm outline-none focus:border-slate-400 transition-colors"/></div>
+                    </>
+                  )}
                   <button onClick={handleSubmitBooking} disabled={submitting} className={`w-full py-4 ${theme.solid} text-white rounded-2xl font-black text-sm active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-2`}>
                     {submitting?<Loader2 className="animate-spin" size={18}/>:<><CheckCircle size={18}/> Confirmar Agendamento</>}
                   </button>
@@ -4559,6 +4639,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
   };
 
   const homeBanners = useBanners('home_gallery');
+  const [useCoinsApp, setUseCoinsApp] = useState(false);
   const [geoStatus, setGeoStatus] = useState('loading');
   const requestLocation = useCallback(() => {
     if (!('geolocation' in navigator)) { setGeoStatus('unavailable'); return; }
@@ -4655,6 +4736,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
       return map[id];
     };
     myApps.filter(a => a.status === 'confirmed').forEach(a => { ensure(String(a.barber_id)).coins += 1; });
+    myApps.filter(a => Number(a.coins_used) > 0 && a.status !== 'rejected' && a.status !== 'cancelled').forEach(a => { ensure(String(a.barber_id)).coins -= Number(a.coins_used); });
     subs.forEach(s => {
       const c = Number(s.coins_earned) || 0;
       if (c > 0) { const e = ensure(String(s.barber_id)); e.coins += c; e.subCoins += c; }
@@ -4663,6 +4745,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
     if (FAKE_BONUS_COINS > 0 && list.length === 0) {
       list = [{ id: 'demo', barber: null, name: 'Profissional Demo', coins: FAKE_BONUS_COINS, subCoins: 0, coinValue: DEFAULT_COIN_VALUE }];
     }
+    list.forEach(x => { x.coins = Math.max(0, x.coins); });
     return list.sort((a, b) => b.coins - a.coins);
   }, [myApps, barbers, subs]);
 
@@ -4749,7 +4832,9 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
     try {
       if (user?.isGuest) { alert("Para realizar um agendamento real, por favor crie sua conta!"); onLogout(); return; }
       if (!bookingData.date || !bookingData.time) { alert("Por favor, selecione o dia e o horário antes de confirmar."); return; }
-      const payload = { date: bookingData.date, time: bookingData.time, barber_id: bookingData.barber?.id, client_id: user?.id, client_name: user?.name || "Cliente", phone: user?.phone || "Sem telefone", service_name: bookingData.service?.name || "Serviço", price: Number(bookingData.price) || 0, status: 'pending' };
+      const coinsHere = coinsByPro.find(p => String(p.id) === String(bookingData.barber?.id))?.coins || 0;
+      const pay = useCoinsApp ? coinDiscountFor(coinsHere, bookingData.barber?.coin_value, bookingData.price) : { coinsUsed: 0, discount: 0 };
+      const payload = { date: bookingData.date, time: bookingData.time, barber_id: bookingData.barber?.id, client_id: user?.id, client_name: user?.name || "Cliente", phone: user?.phone || "Sem telefone", service_name: bookingData.service?.name || "Serviço", price: Number(bookingData.price) || 0, status: 'pending', payment_method: 'local', coins_used: pay.coinsUsed, coin_discount: pay.discount };
       if (!payload.barber_id) { alert("Erro: profissional não encontrado."); return; }
       if (payload.status === 'pending') payload.status = await getAutoStatus(bookingData.barber, user?.id, user?.phone);
       const { error } = await supabase.from('appointments').insert([payload]);
@@ -4761,6 +4846,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
         }
       }
       setRescheduleInfo(null);
+      setUseCoinsApp(false);
       setView('success');
     } catch (error) { alert("Falha ao agendar: " + error.message); }
   };
@@ -5370,6 +5456,13 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                       <p className="text-[10px] text-amber-700 font-bold mt-2">🪙 Você ganha 1 moeda quando o corte for confirmado</p>
                     </div>
                   )}
+                  {bookingData.time && bookingData.date && !rescheduleInfo && (
+                    <div className="mt-4 bg-white rounded-3xl border border-slate-100 shadow-sm p-4">
+                      <PaymentChoice coins={coinsByPro.find(p => String(p.id) === String(bookingData.barber?.id))?.coins || 0}
+                        coinValue={bookingData.barber?.coin_value} price={bookingData.price}
+                        useCoins={useCoinsApp} onChange={setUseCoinsApp} barberName={bookingData.barber?.name}/>
+                    </div>
+                  )}
                 </div>
                 <div className="fixed bottom-0 left-0 right-0 p-4 bg-white border-t border-slate-100 z-50">
                   <div className="max-w-md mx-auto">
@@ -5508,7 +5601,10 @@ const ChatWindow = ({ role, barberId, clientId, barberName, clientName, otherAva
     setSending(false);
     if (e) { alert('Erro ao enviar: ' + e.message); return; }
     setText('');
-    if (data) setMessages(prev => prev.some(m => m.id === data.id) ? prev : [...prev, data]);
+    if (data) {
+      setMessages(prev => prev.some(m => m.id === data.id) ? prev : [...prev, data]);
+      supabase.functions.invoke('send-push', { body: { mode: 'chat_message', message_id: data.id } }).catch(() => {});
+    }
   };
 
   return (
@@ -6397,6 +6493,7 @@ const PendingRequestCard = ({ app, pendingAll, allAppointmentsFull, effectiveUse
         </div>
         <div className="text-right flex-shrink-0">
           <p className="font-black text-slate-900 text-sm" style={dk}>R$ {app.price}</p>
+          {Number(app.coins_used) > 0 && <p className="text-[10px] font-black text-amber-600">🪙 {app.coins_used} moedas · −R$ {Number(app.coin_discount || 0).toFixed(2).replace('.', ',')}</p>}
           <span className="text-[8px] text-orange-500 font-black uppercase">Pendente</span>
         </div>
       </div>
@@ -7084,8 +7181,13 @@ const BarberBroadcastCard = ({ me, isGuest }) => {
       if (error) { try { j = (await error.context?.json?.()) || {}; } catch (_) {} }
       if (j.status) setStatus(j.status);
       if (error || j.error) throw new Error(j.error || error?.message || 'Erro ao enviar');
-      const qtd = Number.isFinite(Number(j.recipients)) ? Number(j.recipients) : null;
-      setFeedback(qtd === null ? '✓ Aviso enviado!' : qtd === 0 ? '✓ Aviso enviado. Você ainda não tem clientes com notificação ativada.' : `✓ Aviso enviado para ${qtd} ${qtd === 1 ? 'cliente' : 'clientes'}.`);
+      const qtd = Number(j.recipients) || 0;
+      const cel = Number(j.sent) || 0;
+      const comApp = (Number(j.comAndroid) || 0) + (Number(j.comIphone) || 0);
+      const erros = j.erros && Object.keys(j.erros).length ? ' · Falhas: ' + Object.entries(j.erros).map(([k, v]) => `${k} (${v})`).join(', ') : '';
+      setFeedback(qtd === 0
+        ? '✓ Aviso registrado. Você ainda não tem clientes.'
+        : `✓ ${qtd} ${qtd === 1 ? 'cliente' : 'clientes'} · ${comApp} com notificação ativada no app · chegou em ${cel} ${cel === 1 ? 'celular' : 'celulares'}${erros}`);
       setTitle(''); setMessage('');
     } catch (e) {
       setFeedback('Erro: ' + e.message);
@@ -7802,7 +7904,8 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                           {app.isManual && ' · Manual'}
                         </p>
                         {Number(app.price) > 0 && (
-                          <p className="text-[10px] text-green-600 font-black mt-0.5">R$ {app.price}</p>
+                          <><p className="text-[10px] text-green-600 font-black mt-0.5">R$ {app.price}</p>
+                          {Number(app.coins_used) > 0 && <p className="text-[10px] text-amber-600 font-black">🪙 Usa {app.coins_used} moedas · paga R$ {Math.max(0, Number(app.price) - Number(app.coin_discount || 0)).toFixed(2).replace('.', ',')}</p>}</>
                         )}
                       </div>
                       <button onClick={() => cancelAppointmentQuick(app)}

@@ -24,8 +24,10 @@ const tokensOf = (rows: any[] | null | undefined) => {
   return out;
 };
 
+let lastErrors: string[] = [];
 const sendFcm = async (tokens: string[], title: string, body: string, data: Record<string, string> = {}) => {
   tokens = [...new Set(tokens.filter(Boolean))];
+  lastErrors = [];
   if (!tokens.length) return 0;
   if (!admin.apps.length) {
     const raw = Deno.env.get("FIREBASE_SERVICE_ACCOUNT");
@@ -34,8 +36,13 @@ const sendFcm = async (tokens: string[], title: string, body: string, data: Reco
   }
   let sent = 0;
   for (let i = 0; i < tokens.length; i += 500) {
-    const r = await admin.messaging().sendEachForMulticast({ notification: { title, body }, data, tokens: tokens.slice(i, i + 500) });
+    const r = await admin.messaging().sendEachForMulticast({
+      notification: { title, body }, data, tokens: tokens.slice(i, i + 500),
+      android: { priority: "high", notification: { sound: "default", channelId: "salao_digital_notifications_v2" } },
+      apns: { payload: { aps: { sound: "default" } } },
+    });
     sent += r.successCount;
+    r.responses.forEach((x: any) => { if (!x.success && x.error) lastErrors.push(x.error.code || x.error.message); });
   }
   return sent;
 };
@@ -88,6 +95,33 @@ serve(async (req) => {
 
     const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
+    if (mode === "chat_message") {
+      const { data: msg } = await supabase.from("chat_messages")
+        .select("id, barber_id, client_id, sender_role, message, barber_name, client_name, created_at, push_sent_at")
+        .eq("id", payload.message_id).maybeSingle();
+      if (!msg) return json({ error: "Mensagem não encontrada." }, 404);
+      if (msg.push_sent_at) return json({ success: true, sent: 0, skipped: "já notificada" });
+      if (Date.now() - new Date(msg.created_at).getTime() > 5 * 60000) return json({ success: true, sent: 0, skipped: "antiga" });
+
+      const { data: marked } = await supabase.from("chat_messages")
+        .update({ push_sent_at: new Date().toISOString() }).eq("id", msg.id).is("push_sent_at", null).select("id");
+      if (!marked?.length) return json({ success: true, sent: 0, skipped: "já notificada" });
+
+      const fromBarber = msg.sender_role === "barber";
+      const destId = fromBarber ? msg.client_id : msg.barber_id;
+      const { data: dest } = await supabase.from("profiles").select("push_token, ios_push_token").eq("id", destId).maybeSingle();
+      let senderName = fromBarber ? msg.barber_name : msg.client_name;
+      if (!senderName) {
+        const { data: sp } = await supabase.from("profiles").select("name").eq("id", fromBarber ? msg.barber_id : msg.client_id).maybeSingle();
+        senderName = sp?.name;
+      }
+      const texto = String(msg.message || "").slice(0, 140);
+      const sent = await sendFcm(tokensOf(dest ? [dest] : []), `💬 ${senderName || (fromBarber ? "Seu profissional" : "Cliente")}`, texto, {
+        tipo: "chat", barber_id: String(msg.barber_id), client_id: String(msg.client_id),
+      });
+      return json({ success: true, sent });
+    }
+
     if (mode === "barber_status" || mode === "barber_broadcast") {
       const barber = await getBarber(supabase, payload.barber_id, payload.barber_password);
       if (!barber) return json({ error: "Acesso negado." }, 403);
@@ -112,9 +146,11 @@ serve(async (req) => {
       const ids = [...new Set((apps.data || []).map((a: any) => String(a.client_id)))].filter((id) => !silenciados.has(id));
 
       let tokens: string[] = [];
+      let android = 0, ios = 0;
       if (ids.length) {
         const { data: profs } = await supabase.from("profiles").select("push_token, ios_push_token").in("id", ids);
         tokens = tokensOf(profs);
+        profs?.forEach((p: any) => { if (p.push_token) android++; if (p.ios_push_token) ios++; });
       }
       const sent = await sendFcm(tokens, `${barber.name || "Seu profissional"}: ${t}`, b, { tipo: "aviso_profissional", barber_id: bid });
 
@@ -123,7 +159,9 @@ serve(async (req) => {
         status: "enviado", sent_at: new Date().toISOString(), sent_count: sent, recipients: ids.length,
       });
 
-      return json({ success: true, sent, recipients: ids.length, status: await getAvisoStatus(supabase, barber) });
+      const erros: Record<string, number> = {};
+      lastErrors.forEach((e) => { erros[e] = (erros[e] || 0) + 1; });
+      return json({ success: true, sent, recipients: ids.length, comAndroid: android, comIphone: ios, erros, status: await getAvisoStatus(supabase, barber) });
     }
 
     const { data: isAuthorized } = await supabase.rpc("admin_login", { p_user: admin_user, p_pass: admin_pass });
