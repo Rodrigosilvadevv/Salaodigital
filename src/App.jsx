@@ -4737,7 +4737,7 @@ const BUDDY_MOOD = [
   { t: 'Socorro! Tô todo sujo! Agenda aí 🙏', c: '#dc2626' },
 ];
 
-const BuddyFigure = ({ gender = 'm', skin = BUDDY_SKINS[1], outfit = 'normal', level = 0, size = 72, walking = false, clapping = false }) => {
+const BuddyFigure = ({ gender = 'm', skin = BUDDY_SKINS[1], outfit = 'normal', level = 0, size = 72, walking = false, clapping = false, sitting = false }) => {
   const female = gender === 'f';
   const shirt = outfit === 'natal' ? '#dc2626' : female ? '#db2777' : '#2563eb';
   const pants = outfit === 'natal' ? '#166534' : '#1e293b';
@@ -4752,11 +4752,11 @@ const BuddyFigure = ({ gender = 'm', skin = BUDDY_SKINS[1], outfit = 'normal', l
           <path d="M58 22 q4 -6 0 -12 q-4 -6 0 -12"/>
         </g>
       )}
-      <g className={walking ? 'buddy-leg-l' : ''} style={{ transformOrigin: '30px 80px' }}>
+      <g className={sitting ? 'buddy-sit-l' : walking ? 'buddy-leg-l' : ''} style={{ transformOrigin: '30px 80px' }}>
         <rect x="26" y="78" width="7" height="16" rx="3" fill={female ? skin : pants}/>
         <ellipse cx="29" cy="95" rx="6" ry="3" fill="#111827"/>
       </g>
-      <g className={walking ? 'buddy-leg-r' : ''} style={{ transformOrigin: '40px 80px' }}>
+      <g className={sitting ? 'buddy-sit-r' : walking ? 'buddy-leg-r' : ''} style={{ transformOrigin: '40px 80px' }}>
         <rect x="37" y="78" width="7" height="16" rx="3" fill={female ? skin : pants}/>
         <ellipse cx="41" cy="95" rx="6" ry="3" fill="#111827"/>
       </g>
@@ -4827,6 +4827,9 @@ const BUDDY_CSS = `
   .buddy-stink { animation: buddyStink 1.6s ease-in-out infinite }
   .buddy-fly { animation: buddyFly .4s linear infinite }
   .buddy-pop { animation: buddyPop .25s ease-out }
+  @keyframes buddySwing { 0%,100% { transform: rotate(-8deg) } 50% { transform: rotate(14deg) } }
+  .buddy-sit-l { animation: buddySwing 1.2s ease-in-out infinite }
+  .buddy-sit-r { animation: buddySwing 1.2s ease-in-out infinite .3s }
   @media (prefers-reduced-motion: reduce) { .buddy-leg-l,.buddy-leg-r,.buddy-arm-l,.buddy-arm-r,.buddy-bob,.buddy-stink,.buddy-fly { animation: none } }
 `;
 
@@ -4882,6 +4885,21 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
   const [dir, setDir] = useState(1);
   const [walking, setWalking] = useState(true);
   const [drag, setDrag] = useState(null);
+  const [perch, setPerch] = useState(null);
+  const [perchPos, setPerchPos] = useState(null);
+  const [hopping, setHopping] = useState(false);
+  const [edgeWalk, setEdgeWalk] = useState(false);
+  const perchRef = useRef(null);
+  const perchPosRef = useRef(null);
+  const edgeRef = useRef({ walking: false, dir: 1 });
+  const hop = () => { setHopping(true); setTimeout(() => setHopping(false), 650); };
+  const leavePerch = () => {
+    const pp = perchPosRef.current;
+    if (pp) { const nx = Math.min(Math.max(8, pp.left), window.innerWidth - 90); xRef.current = nx; setX(nx); }
+    perchPosRef.current = null;
+    perchRef.current = null; setPerch(null); setPerchPos(null); setEdgeWalk(false); edgeRef.current.walking = false;
+  };
+  const BUDDY_W = 66, BUDDY_H = 92;
   const [dy, setDy] = useState(0);
   const [bubble, setBubble] = useState(null);
   const [showSheet, setShowSheet] = useState(false);
@@ -4912,7 +4930,79 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
 
   useEffect(() => { xRef.current = x; }, [x]);
   useEffect(() => { dirRef.current = dir; }, [dir]);
-  useEffect(() => { walkRef.current = walking && !drag && !clap; }, [walking, drag, clap]);
+  useEffect(() => { walkRef.current = walking && !drag && !clap && !perchRef.current; }, [walking, drag, clap, perch]);
+
+  const findPerch = () => {
+    const vh = window.innerHeight, vw = window.innerWidth;
+    const els = Array.from(document.querySelectorAll('.rounded-2xl, .rounded-3xl, input, textarea, button.rounded-xl'))
+      .filter(el => {
+        if (el.closest('[data-buddy]') || el.closest('nav') || el.closest('header')) return false;
+        const r = el.getBoundingClientRect();
+        return r.width >= 120 && r.height >= 36 && r.top > 130 && r.top < vh - 180 && r.left >= 0 && r.right <= vw + 1;
+      });
+    if (!els.length) return null;
+    const el = els[Math.floor(Math.random() * els.length)];
+    const r = el.getBoundingClientRect();
+    const side = Math.random();
+    const offset = side < 0.35 ? 6 : side > 0.65 ? r.width - BUDDY_W - 6 : Math.random() * (r.width - BUDDY_W);
+    return { el, offset: Math.max(0, offset) };
+  };
+
+  useEffect(() => {
+    if (prefs.hidden || clap) return;
+    const iv = setInterval(() => {
+      if (drag) return;
+      const r = Math.random();
+      if (perchRef.current) {
+        if (r < 0.35) {
+          edgeRef.current = { walking: !edgeRef.current.walking, dir: Math.random() < 0.5 ? -1 : 1 };
+          setEdgeWalk(edgeRef.current.walking);
+        } else if (r < 0.65) {
+          const p = findPerch();
+          if (p && p.el !== perchRef.current.el) { hop(); edgeRef.current.walking = false; setEdgeWalk(false); perchRef.current = p; setPerch(p); }
+        } else if (r < 0.85) {
+          hop(); leavePerch();
+        }
+        return;
+      }
+      if (r < 0.6) {
+        const p = findPerch();
+        if (p) { hop(); perchRef.current = p; setPerch(p); }
+      }
+    }, 5000);
+    return () => clearInterval(iv);
+  }, [prefs.hidden, clap, drag]);
+
+  useEffect(() => {
+    if (!perch) return;
+    let raf, last = performance.now();
+    const follow = (now) => {
+      const dt = Math.min(0.05, ((now || performance.now()) - last) / 1000);
+      last = now || performance.now();
+      const r = perch.el.getBoundingClientRect();
+      if (edgeRef.current.walking && !drag) {
+        const maxOff = Math.max(0, r.width - BUDDY_W);
+        let o = perch.offset + edgeRef.current.dir * 26 * dt;
+        if (o <= 0) { o = 0; edgeRef.current.dir = 1; setDir(1); }
+        if (o >= maxOff) { o = maxOff; edgeRef.current.dir = -1; setDir(-1); }
+        perch.offset = o;
+      }
+      const vh = window.innerHeight;
+      if (!document.body.contains(perch.el) || r.top < 70 || r.top > vh - 120) {
+        hop(); leavePerch();
+        return;
+      }
+      const sitting = !edgeRef.current.walking;
+      const np = { left: r.left + perch.offset, top: r.top - BUDDY_H + (sitting ? 18 : 4) };
+      perchPosRef.current = np;
+      setPerchPos(np);
+      raf = requestAnimationFrame(follow);
+    };
+    raf = requestAnimationFrame(follow);
+    return () => cancelAnimationFrame(raf);
+  }, [perch]);
+
+  useEffect(() => { if (clap && perchRef.current) { perchRef.current = null; setPerch(null); setPerchPos(null); } }, [clap]);
 
   useEffect(() => {
     if (prefs.hidden) return;
@@ -4922,7 +5012,7 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       if (walkRef.current) {
-        const maxX = window.innerWidth - 80;
+        const maxX = window.innerWidth - 90;
         let nx = xRef.current + dirRef.current * speed * dt;
         if (nx > maxX) { nx = maxX; setDir(-1); }
         if (nx < 8) { nx = 8; setDir(1); }
@@ -4961,7 +5051,9 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
 
   const onDown = (e) => {
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    setDrag({ sx: e.clientX, sy: e.clientY, ox: xRef.current, moved: false });
+    let startDy = 0;
+    if (perchRef.current && perchPos) { startDy = perchPos.top - (window.innerHeight - bottomOffset - BUDDY_H); leavePerch(); setDy(startDy); }
+    setDrag({ sx: e.clientX, sy: e.clientY, ox: xRef.current, oy: startDy, moved: false });
   };
   const onMove = (e) => {
     if (!drag) return;
@@ -4971,7 +5063,7 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
     const nx = drag.ox + mx;
     xRef.current = nx;
     setX(nx);
-    setDy(Math.min(0, my));
+    setDy((drag.oy || 0) + my);
   };
   const onUp = () => {
     if (!drag) return;
@@ -4981,7 +5073,7 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
     if (!wasMoved) { setShowSheet(true); return; }
     const w = window.innerWidth;
     if (xRef.current < -30 || xRef.current > w - 40) { save({ hidden: true }); return; }
-    const clamped = Math.min(Math.max(8, xRef.current), w - 80);
+    const clamped = Math.min(Math.max(8, xRef.current), w - 90);
     xRef.current = clamped;
     setX(clamped);
   };
@@ -4998,7 +5090,10 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
           <BuddyFigure {...prefs} level={level} size={26}/>
         </button>
       ) : (
-        <div className="fixed z-[60] select-none touch-none" style={{ left: x, bottom: bottomOffset - dy, transition: drag ? 'none' : 'bottom .2s' }}
+        <div data-buddy className="fixed z-[60] select-none touch-none"
+          style={perchPos
+            ? { left: perchPos.left, top: perchPos.top, transition: hopping ? 'left .6s ease-out, top .6s cubic-bezier(.3,-0.6,.6,1)' : 'none' }
+            : { left: x, top: window.innerHeight - bottomOffset - BUDDY_H + dy, transition: drag ? 'none' : hopping ? 'left .6s ease-out, top .6s cubic-bezier(.3,-0.6,.6,1)' : 'top .2s' }}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
           {bubble && (
             <div className="buddy-pop absolute bottom-full mb-1 left-1/2 -translate-x-1/2 whitespace-nowrap bg-white border-2 rounded-2xl px-3 py-1.5 text-[11px] font-black shadow-lg"
@@ -5007,8 +5102,8 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
             </div>
           )}
           {clap && <div className="absolute -top-6 left-0 right-0 text-center text-lg buddy-jump">🎉</div>}
-          <div className={clap ? 'buddy-jump' : walking && !drag ? 'buddy-bob' : ''} style={{ transform: `scaleX(${dir})` }}>
-            <BuddyFigure {...prefs} level={clap ? 0 : level} size={50} walking={walking && !drag && !clap} clapping={clap}/>
+          <div className={clap || hopping ? 'buddy-jump' : (walking && !drag && !perchPos) || edgeWalk ? 'buddy-bob' : ''} style={{ transform: `scaleX(${dir})` }}>
+            <BuddyFigure {...prefs} level={clap ? 0 : level} size={66} walking={((walking && !perchPos) || edgeWalk) && !drag && !clap && !hopping} clapping={clap} sitting={!!perchPos && !edgeWalk && !clap && !hopping}/>
           </div>
         </div>
       )}
@@ -5954,7 +6049,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
         )}
       </main>
 
-      {showNav && !user?.isGuest && <ClientBuddy user={user} apps={myApps} onBook={startBooking} bottomOffset={92}/>}
+      {showNav && !user?.isGuest && <ClientBuddy user={user} apps={myApps} onBook={startBooking} bottomOffset={150}/>}
       {showNav && (
         <BottomNavBar activeTab={view} setActiveTab={setView} tabs={navTabs} tabLabels={navLabels} tabIcons={navIcons}
           badges={{ history: myApps.filter(a => a.status === 'pending').length, chats: unreadClientChats }} />
