@@ -15,7 +15,7 @@ import {
   BarChart2, TrendingUp, Moon, Sun, Video, VideoOff, RefreshCw, PlusCircle, X,
   Gift, QrCode, Type, FileText, Users, Tag, Settings, Activity, MessageSquare,
   ChevronDown, ChevronUp, Search, Filter, Reply, MoreVertical, Circle, TrendingDown,
-  Percent, Target, AlertCircle, CheckSquare, Bot
+  Percent, Target, AlertCircle, CheckSquare, Bot, Share2
 } from 'lucide-react';
 
 
@@ -112,6 +112,10 @@ const injectDarkModeCSS = (isDark) => {
     :root { --c-bg:#f8fafc;--c-surface:#ffffff;--c-surface2:#f1f5f9;--c-border:#e2e8f0;--c-border2:#cbd5e1;--c-text:#0f172a;--c-text2:#475569;--c-muted:#94a3b8;--c-shadow:rgba(0,0,0,0.08);--c-shadow-xl:rgba(0,0,0,0.15); }
     [data-theme="dark"] { --c-bg:#0f172a;--c-surface:#1e293b;--c-surface2:#273548;--c-border:#334155;--c-border2:#475569;--c-text:#f1f5f9;--c-text2:#cbd5e1;--c-muted:#64748b;--c-shadow:rgba(0,0,0,0.4);--c-shadow-xl:rgba(0,0,0,0.6); }
     [data-theme="dark"] body{background-color:#0f172a!important}
+    [data-theme="dark"] body{color:#e2e8f0}
+    [data-theme="dark"] input,[data-theme="dark"] textarea,[data-theme="dark"] select{color:#f1f5f9!important;-webkit-text-fill-color:#f1f5f9}
+    [data-theme="dark"] .bg-white h1:not([class*="text-"]),[data-theme="dark"] .bg-white h2:not([class*="text-"]),[data-theme="dark"] .bg-white h3:not([class*="text-"]){color:#f8fafc}
+    [data-theme="dark"] .text-black{color:#f8fafc!important}
     [data-theme="dark"] .bg-white{background-color:#1e293b!important}
     [data-theme="dark"] .bg-slate-50{background-color:#0f172a!important}
     [data-theme="dark"] .bg-slate-100{background-color:#1e293b!important}
@@ -1611,6 +1615,12 @@ const AdminDashboard = () => {
                 {pushSending?<Loader2 size={16} className="animate-spin"/>:<Send size={16}/>} Enviar para {hiddenTargets.length} oculto(s) · {hiddenWithToken.length} com push
               </button>
               {pushResult&&<p className="text-xs font-bold text-orange-100">{pushResult}</p>}
+            </div>
+            <div className="bg-blue-950/40 border border-blue-700 rounded-xl p-4 space-y-2">
+              <p className="text-sm font-black text-blue-100">🧍 Lembrete do bonequinho</p>
+              <p className="text-[11px] text-blue-200">Envia para clientes sem agendar há 15 dias (no máximo 1 vez por semana para cada um). Também roda sozinho todo dia se o agendamento automático estiver ligado no Supabase.</p>
+              <button onClick={async()=>{ setPushSending(true); try { const r=await invokeAdmin('send-push',{ mode:'buddy_reminders' }); setPushResult(`🧍 ${r.candidatos||0} clientes · ${r.sent||0} celulares`);} catch(e){ setPushResult('Erro: '+e.message);} setPushSending(false); }}
+                disabled={pushSending} className="w-full py-2.5 bg-blue-600 text-white rounded-xl font-black text-xs disabled:opacity-40">Enviar lembretes agora</button>
             </div>
             <div className="space-y-2">
               {weekUsers.length===0&&<p className="text-center text-sm text-slate-400 py-8">Ninguém se cadastrou nesse período.</p>}
@@ -3828,6 +3838,35 @@ const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
   const [menuProducts,setMenuProducts]=useState([]), [menuCategories,setMenuCategories]=useState([]);
   const [lightbox,setLightbox]=useState(null);
   const [useCoinsPub,setUseCoinsPub]=useState(false);
+  const [pubPlans,setPubPlans]=useState([]);
+  const [mySubPlanIds,setMySubPlanIds]=useState([]);
+  const [subBusy,setSubBusy]=useState(null);
+  useEffect(()=>{
+    supabase.from('subscription_plans').select('*').eq('barber_id',barber.id).eq('active',true).order('price',{ascending:true})
+      .then(({data})=>setPubPlans(data||[]),()=>{});
+  },[barber.id]);
+  useEffect(()=>{
+    if (!(clientUser && !clientUser.isGuest && clientUser.id)) return;
+    supabase.from('subscriptions').select('plan_id,status').eq('barber_id',barber.id).eq('client_id',String(clientUser.id))
+      .then(({data})=>setMySubPlanIds((data||[]).filter(x=>x.status==='ativa'||x.status==='pendente').map(x=>x.plan_id)),()=>{});
+  },[barber.id, clientUser?.id]);
+  const requestSubscription=async(plan)=>{
+    if (!(clientUser && !clientUser.isGuest && clientUser.id)) { setAppPrompt('subscribe'); return; }
+    if (!window.confirm(`Pedir para assinar "${plan.name}" por ${brlMoney(plan.price)}/mês?\n\n${barber.name} confirma e você paga direto com ele(a).`)) return;
+    setSubBusy(plan.id);
+    const today=localISO(new Date());
+    const { error } = await supabase.from('subscriptions').insert({
+      barber_id: barber.id, plan_id: plan.id, client_id: String(clientUser.id),
+      client_name: clientUser.name || 'Cliente', client_phone: String(clientUser.phone||'').replace(/\D/g,'') || null,
+      plan_name: plan.name, price: plan.price, uses_per_month: plan.uses_per_month, coins_per_use: plan.coins_per_use,
+      status: 'pendente', started_at: today, renews_at: today, uses_in_cycle: 0, total_uses: 0, coins_earned: 0,
+    });
+    setSubBusy(null);
+    if (error) { alert('Erro ao pedir assinatura: '+error.message); return; }
+    setMySubPlanIds(prev=>[...prev, plan.id]);
+    supabase.functions.invoke('send-push',{ body:{ mode:'sub_request', barber_id: barber.id, client_id: String(clientUser.id) } }).catch(()=>{});
+    alert(`Pedido enviado! ${barber.name.split(' ')[0]} vai confirmar sua assinatura.`);
+  };
   const [coinsPub,setCoinsPub]=useState(0);
   const isLoggedClient = !!(clientUser && !clientUser.isGuest && clientUser.id);
   useEffect(()=>{ if (isLoggedClient) fetchCoinsWithBarber(clientUser.id, barber.id).then(setCoinsPub); },[isLoggedClient, clientUser?.id, barber.id]);
@@ -3874,10 +3913,12 @@ const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
     <DownloadAppSheet
       open={!!appPrompt}
       onClose={()=>setAppPrompt(null)}
-      title={appPrompt==='finish'?'Agendamento enviado! 🎉':'Leve a agenda no bolso 📱'}
+      title={appPrompt==='finish'?'Agendamento enviado! 🎉':appPrompt==='subscribe'?'Assine pelo app 💜':'Leve a agenda no bolso 📱'}
       subtitle={appPrompt==='finish'
-        ?'Acompanhe seu agendamento no App.'
-        :'Baixe o app Salão Digital e participe de descontos.'}
+        ?'Baixe o app, ganhe seu bonequinho e acompanhe seu agendamento.'
+        :appPrompt==='subscribe'
+          ?`Baixe o app Salão Digital, crie sua conta e assine o plano de ${barber.name.split(' ')[0]} em 1 toque.`
+          :'Baixe o app, ganhe seu bonequinho e junte moedas para ganhar desconto.'}
     />
   );
 
@@ -4002,7 +4043,9 @@ const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
         time: t,
         service_name: i===0 ? servicesLabel : `${servicesLabel} (continuação)`,
         price: i===0 ? totalPrice : 0,
-        ...(i===0 ? { payment_method: 'local', coins_used: pay.coinsUsed, coin_discount: pay.discount } : {})
+        payment_method: 'local',
+        coins_used: i===0 ? pay.coinsUsed : 0,
+        coin_discount: i===0 ? pay.discount : 0
       }));
       const {error}=await supabase.from('appointments').insert(rows);
       if (error) throw error;
@@ -4202,6 +4245,64 @@ const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {/* ══ ASSINATURA ══ */}
+        {pubPlans.length>0&&(
+          <div className="mt-8">
+            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3 px-1">💜 Planos de assinatura</p>
+            <div className="space-y-3">
+              {pubPlans.map(plan=>{
+                const has=mySubPlanIds.includes(plan.id);
+                return (
+                  <div key={plan.id} className="bg-gradient-to-br from-purple-600 to-indigo-700 rounded-3xl p-5 text-white shadow-lg">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-black text-lg leading-tight">{plan.name}</p>
+                        <p className="text-xs font-bold text-white/85 mt-1">
+                          {Number(plan.uses_per_month)>0?`${plan.uses_per_month} ${Number(plan.uses_per_month)===1?'atendimento':'atendimentos'} por mês`:'Atendimentos ilimitados no mês'}
+                          {Number(plan.coins_per_use)>0?` · 🪙 ${plan.coins_per_use} ${Number(plan.coins_per_use)===1?'moeda':'moedas'} por uso`:''}
+                        </p>
+                      </div>
+                      <div className="text-right flex-shrink-0">
+                        <p className="font-black text-2xl leading-none">{brlMoney(plan.price)}</p>
+                        <p className="text-[10px] font-bold text-white/80">por mês</p>
+                      </div>
+                    </div>
+                    <button onClick={()=>!has&&requestSubscription(plan)} disabled={has||subBusy===plan.id}
+                      className="mt-4 w-full py-3 bg-white text-purple-700 rounded-2xl font-black text-sm active:scale-95 transition-all disabled:opacity-80 flex items-center justify-center gap-2">
+                      {subBusy===plan.id?<Loader2 size={16} className="animate-spin"/>:has?'✓ Você já pediu este plano':'Quero assinar'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="text-[10px] text-slate-400 font-bold text-center mt-2">Você paga direto para {barber.name.split(' ')[0]}. A assinatura é ativada quando ele(a) confirmar.</p>
+          </div>
+        )}
+
+        {/* ══ CONVITE PARA O APP COM O BONEQUINHO ══ */}
+        {!embedded&&(
+          <div className="mt-8 bg-gradient-to-br from-blue-600 to-pink-600 rounded-3xl p-5 text-white shadow-lg overflow-hidden">
+            <style>{BUDDY_CSS}</style>
+            <div className="flex items-center gap-2">
+              <div className="flex items-end -space-x-3 flex-shrink-0">
+                <div className="bg-white/90 rounded-2xl p-1"><BuddyFigure gender="m" skin={BUDDY_SKINS[2]} level={3} size={34}/></div>
+                <span className="text-xl font-black px-1 z-10">→</span>
+                <div className="bg-white rounded-2xl p-1 buddy-jump"><BuddyFigure gender="m" skin={BUDDY_SKINS[2]} level={0} size={34} clapping/></div>
+              </div>
+              <div className="min-w-0 pl-2">
+                <p className="font-black text-base leading-tight">Ganhe seu bonequinho!</p>
+                <p className="text-[11px] font-bold text-white/90 leading-snug">No app ele fica limpinho a cada corte. Se demorar, ele fica todo bagunçado 😅</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-2 mt-4 text-center">
+              {[['🪙','Moedas de desconto'],['🔔','Lembrete do horário'],['💬','Chat com o profissional']].map(([i,l])=>(
+                <div key={l} className="bg-white/15 rounded-xl py-2 px-1"><p className="text-lg">{i}</p><p className="text-[9px] font-black leading-tight">{l}</p></div>
+              ))}
+            </div>
+            <button onClick={()=>setAppPrompt('start')} className="mt-4 w-full py-3 bg-white text-blue-700 rounded-2xl font-black text-sm active:scale-95 transition-all">📲 Baixar o app grátis</button>
           </div>
         )}
 
@@ -4476,6 +4577,7 @@ const isContinuationApp = (a) => typeof a?.service_name === 'string' && a.servic
 const brlMoney = (v) => `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
 const clientTimeToMin = (t) => { const [h, m] = String(t || '00:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
 const CLIENT_SUB_STATUS = {
+  pendente:  { l: 'Aguardando', c: 'bg-blue-100 text-blue-700' },
   ativa:     { l: 'Ativa',     c: 'bg-green-100 text-green-700' },
   pausada:   { l: 'Pausada',   c: 'bg-amber-100 text-amber-700' },
   cancelada: { l: 'Cancelada', c: 'bg-slate-200 text-slate-500' },
@@ -4615,6 +4717,370 @@ const ClientSubscriptionCard = ({ sub, barber, isDark, onOpenPro }) => {
 };
 
 // ─── CLIENT APP ───────────────────────────────────────────────────────────────
+const BUDDY_SKINS = ['#f9d7b5', '#e8b98f', '#c68b5e', '#8d5a3b', '#5c3a24'];
+const BUDDY_DAYS_DIRTY = 15;
+
+const buddyDaysSinceCare = (apps) => {
+  const valid = (apps || []).filter(a => a.status !== 'rejected' && a.status !== 'cancelled');
+  if (!valid.length) return BUDDY_DAYS_DIRTY;
+  const last = Math.max(...valid.map(a => new Date(a.created_at || `${a.date}T${a.time || '12:00'}`).getTime()).filter(n => !isNaN(n)));
+  if (!isFinite(last)) return BUDDY_DAYS_DIRTY;
+  return Math.max(0, Math.floor((Date.now() - last) / 86400000));
+};
+
+const buddyLevel = (days) => days < 7 ? 0 : days < 11 ? 1 : days < BUDDY_DAYS_DIRTY ? 2 : 3;
+
+const BUDDY_MOOD = [
+  { t: 'Tô limpinho e no estilo! ✨', c: '#16a34a' },
+  { t: 'Tô começando a ficar bagunçado…', c: '#ca8a04' },
+  { t: 'Preciso de um trato logo! ✂️', c: '#ea580c' },
+  { t: 'Socorro! Tô todo sujo! Agenda aí 🙏', c: '#dc2626' },
+];
+
+const BuddyFigure = ({ gender = 'm', skin = BUDDY_SKINS[1], outfit = 'normal', level = 0, size = 72, walking = false, clapping = false }) => {
+  const female = gender === 'f';
+  const shirt = outfit === 'natal' ? '#dc2626' : female ? '#db2777' : '#2563eb';
+  const pants = outfit === 'natal' ? '#166534' : '#1e293b';
+  const hair = '#3b2314';
+  const dirt = '#6b4f2a';
+  const spots = [[30, 62], [40, 72], [27, 78], [44, 58], [35, 84], [22, 66]].slice(0, level * 2);
+  return (
+    <svg width={size} height={size * 1.4} viewBox="0 0 70 100" style={{ overflow: 'visible' }}>
+      {level >= 3 && (
+        <g className="buddy-stink" stroke="#84cc16" strokeWidth="2" fill="none" opacity="0.8">
+          <path d="M12 20 q4 -6 0 -12 q-4 -6 0 -12"/>
+          <path d="M58 22 q4 -6 0 -12 q-4 -6 0 -12"/>
+        </g>
+      )}
+      <g className={walking ? 'buddy-leg-l' : ''} style={{ transformOrigin: '30px 80px' }}>
+        <rect x="26" y="78" width="7" height="16" rx="3" fill={female ? skin : pants}/>
+        <ellipse cx="29" cy="95" rx="6" ry="3" fill="#111827"/>
+      </g>
+      <g className={walking ? 'buddy-leg-r' : ''} style={{ transformOrigin: '40px 80px' }}>
+        <rect x="37" y="78" width="7" height="16" rx="3" fill={female ? skin : pants}/>
+        <ellipse cx="41" cy="95" rx="6" ry="3" fill="#111827"/>
+      </g>
+      {female
+        ? <path d="M22 52 L48 52 L54 82 L16 82 Z" fill={shirt}/>
+        : <rect x="21" y="52" width="28" height="30" rx="8" fill={shirt}/>}
+      {outfit === 'natal' && <rect x={female ? 16 : 21} y="76" width={female ? 38 : 28} height="5" rx="2" fill="#fff"/>}
+      {level >= 2 && <path d="M26 64 l4 4 l-4 4 M44 60 l-4 3 l4 4" stroke="#fef3c7" strokeWidth="1.5" fill="none"/>}
+      {level >= 3 && <><rect x="38" y="68" width="7" height="6" fill="#a16207" opacity="0.8"/><rect x="25" y="56" width="6" height="5" fill="#a16207" opacity="0.8"/></>}
+      <g className={clapping ? 'buddy-arm-l-clap' : walking ? 'buddy-arm-l' : ''} style={{ transformOrigin: '22px 56px' }}>
+        <rect x="13" y="54" width="9" height="20" rx="4" fill={shirt}/>
+        <circle cx="17.5" cy="76" r="4" fill={skin}/>
+      </g>
+      <g className={clapping ? 'buddy-arm-r-clap' : walking ? 'buddy-arm-r' : ''} style={{ transformOrigin: '48px 56px' }}>
+        <rect x="48" y="54" width="9" height="20" rx="4" fill={shirt}/>
+        <circle cx="52.5" cy="76" r="4" fill={skin}/>
+      </g>
+      {spots.map(([x, y], i) => <circle key={i} cx={x} cy={y} r={2 + (i % 2)} fill={dirt} opacity="0.75"/>)}
+      {female && <path d={level >= 2 ? 'M14 28 q-6 22 4 30 l6 -6 M56 28 q6 22 -4 30 l-6 -6' : 'M15 28 q-3 20 5 26 M55 28 q3 20 -5 26'} stroke={hair} strokeWidth="9" strokeLinecap="round" fill="none"/>}
+      <circle cx="35" cy="32" r="19" fill={skin}/>
+      {level >= 1 && <circle cx="26" cy="40" r="2.5" fill={dirt} opacity="0.6"/>}
+      {level >= 2 && <circle cx="44" cy="24" r="3" fill={dirt} opacity="0.6"/>}
+      {level >= 3 && <><circle cx="40" cy="43" r="2.5" fill={dirt} opacity="0.7"/><path d="M28 44 q3 2 6 0" stroke={dirt} strokeWidth="2" fill="none"/></>}
+      {level === 0
+        ? <path d={female ? 'M16 30 q2 -18 19 -18 q17 0 19 18 q-8 -9 -19 -9 q-11 0 -19 9 Z' : 'M17 27 q3 -14 18 -14 q15 0 18 14 q-8 -6 -18 -6 q-10 0 -18 6 Z'} fill={hair}/>
+        : level === 1
+          ? <path d="M16 29 q2 -18 19 -18 q17 0 19 18 l-4 -4 l-3 5 l-4 -6 l-4 5 l-4 -6 l-4 5 l-4 -5 l-3 5 Z" fill={hair}/>
+          : <path d="M14 31 l-2 -14 l7 6 l1 -12 l6 8 l4 -12 l4 11 l6 -10 l2 12 l8 -6 l-2 14 l-4 -4 l-3 5 l-4 -6 l-4 5 l-4 -6 l-4 5 l-4 -5 l-3 5 Z" fill={hair}/>}
+      {outfit === 'natal' && (
+        <g>
+          <path d="M15 20 Q35 -4 55 20 Z" fill="#dc2626"/>
+          <path d="M50 12 Q62 8 62 22" stroke="#dc2626" strokeWidth="5" fill="none" strokeLinecap="round"/>
+          <circle cx="62" cy="24" r="4" fill="#fff"/>
+          <rect x="13" y="17" width="44" height="6" rx="3" fill="#fff"/>
+        </g>
+      )}
+      <circle cx="28" cy="33" r="2.4" fill="#111827"/>
+      <circle cx="42" cy="33" r="2.4" fill="#111827"/>
+      {level === 0 || clapping
+        ? <path d="M28 41 q7 6 14 0" stroke="#111827" strokeWidth="2" fill="none" strokeLinecap="round"/>
+        : level >= 2
+          ? <path d="M28 44 q7 -5 14 0" stroke="#111827" strokeWidth="2" fill="none" strokeLinecap="round"/>
+          : <path d="M29 42 h12" stroke="#111827" strokeWidth="2" strokeLinecap="round"/>}
+      {level === 0 && !clapping && <text x="56" y="10" fontSize="10">✨</text>}
+      {level >= 3 && <text x="54" y="46" fontSize="9" className="buddy-fly">🪰</text>}
+    </svg>
+  );
+};
+
+const BUDDY_CSS = `
+  @keyframes buddyLeg { 0%,100% { transform: rotate(18deg) } 50% { transform: rotate(-18deg) } }
+  @keyframes buddyArm { 0%,100% { transform: rotate(-20deg) } 50% { transform: rotate(20deg) } }
+  @keyframes buddyClapL { 0%,100% { transform: rotate(-150deg) } 50% { transform: rotate(-120deg) } }
+  @keyframes buddyClapR { 0%,100% { transform: rotate(150deg) } 50% { transform: rotate(120deg) } }
+  @keyframes buddyBob { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-3px) } }
+  @keyframes buddyJump { 0%,100% { transform: translateY(0) } 40% { transform: translateY(-22px) } }
+  @keyframes buddyStink { 0% { opacity: .2; transform: translateY(4px) } 50% { opacity: .9 } 100% { opacity: .2; transform: translateY(-4px) } }
+  @keyframes buddyFly { 0%,100% { transform: translate(0,0) } 25% { transform: translate(4px,-5px) } 75% { transform: translate(-4px,3px) } }
+  @keyframes buddyPop { 0% { transform: scale(.6); opacity: 0 } 100% { transform: scale(1); opacity: 1 } }
+  .buddy-leg-l { animation: buddyLeg .5s ease-in-out infinite }
+  .buddy-leg-r { animation: buddyLeg .5s ease-in-out infinite reverse }
+  .buddy-arm-l { animation: buddyArm .5s ease-in-out infinite reverse }
+  .buddy-arm-r { animation: buddyArm .5s ease-in-out infinite }
+  .buddy-arm-l-clap { animation: buddyClapL .25s ease-in-out infinite }
+  .buddy-arm-r-clap { animation: buddyClapR .25s ease-in-out infinite }
+  .buddy-bob { animation: buddyBob .5s ease-in-out infinite }
+  .buddy-jump { animation: buddyJump .5s ease-in-out infinite }
+  .buddy-stink { animation: buddyStink 1.6s ease-in-out infinite }
+  .buddy-fly { animation: buddyFly .4s linear infinite }
+  .buddy-pop { animation: buddyPop .25s ease-out }
+  @media (prefers-reduced-motion: reduce) { .buddy-leg-l,.buddy-leg-r,.buddy-arm-l,.buddy-arm-r,.buddy-bob,.buddy-stink,.buddy-fly { animation: none } }
+`;
+
+const loadBuddyPrefs = (user) => {
+  const def = { gender: 'm', skin: BUDDY_SKINS[1], outfit: 'normal', hidden: false };
+  try {
+    const saved = JSON.parse(localStorage.getItem(`buddy_${user?.id || 'guest'}`) || 'null');
+    return { ...def, ...(user?.buddy || {}), ...(saved || {}) };
+  } catch (_) { return { ...def, ...(user?.buddy || {}) }; }
+};
+
+const shareBuddyImage = async (svgEl, name) => {
+  if (!svgEl) return;
+  const W = 1080, H = 1350;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, '#2563eb'); g.addColorStop(1, '#db2777');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  for (let i = 0; i < 40; i++) { ctx.beginPath(); ctx.arc((i * 137) % W, (i * 241) % H, 6 + (i % 5) * 3, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.font = '900 78px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Tô no estilo! ✨', W / 2, 190);
+  ctx.font = '700 42px system-ui, -apple-system, sans-serif';
+  ctx.fillText(name ? `${name.split(' ')[0]} acabou de agendar` : 'Acabei de agendar', W / 2, 260);
+  const xml = new XMLSerializer().serializeToString(svgEl);
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml); });
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.beginPath(); ctx.arc(W / 2, 680, 330, 0, Math.PI * 2); ctx.fill();
+  ctx.drawImage(img, W / 2 - 230, 360, 460, 644);
+  ctx.fillStyle = '#fff';
+  ctx.font = '900 64px system-ui, -apple-system, sans-serif';
+  ctx.fillText('✂️ Salão Digital', W / 2, 1150);
+  ctx.font = '700 40px system-ui, -apple-system, sans-serif';
+  ctx.fillText('salaodigital.app.br', W / 2, 1220);
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+  const file = new File([blob], 'meu-bonequinho-salao-digital.png', { type: 'image/png' });
+  const text = 'Meu bonequinho tá no estilo! ✨ Agendei pelo Salão Digital: https://salaodigital.app.br';
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text }); return; }
+  } catch (e) { if (e?.name === 'AbortError') return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+};
+
+const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 }) => {
+  const [prefs, setPrefs] = useState(() => loadBuddyPrefs(user));
+  const [x, setX] = useState(() => Math.max(10, (typeof window !== 'undefined' ? window.innerWidth : 360) / 2 - 36));
+  const [dir, setDir] = useState(1);
+  const [walking, setWalking] = useState(true);
+  const [drag, setDrag] = useState(null);
+  const [dy, setDy] = useState(0);
+  const [bubble, setBubble] = useState(null);
+  const [showSheet, setShowSheet] = useState(false);
+  const [clap, setClap] = useState(false);
+  const xRef = useRef(x);
+  const shareRef = useRef(null);
+  const [sharing, setSharing] = useState(false);
+  const doShare = async () => {
+    setSharing(true);
+    try { await shareBuddyImage(shareRef.current?.querySelector('svg'), user?.name); }
+    catch (_) { alert('Não foi possível gerar a imagem agora.'); }
+    setSharing(false);
+  };
+  const dirRef = useRef(dir);
+  const walkRef = useRef(true);
+  const days = buddyDaysSinceCare(apps);
+  const level = buddyLevel(days);
+
+  const save = (next) => {
+    const merged = { ...prefs, ...next };
+    setPrefs(merged);
+    try { localStorage.setItem(`buddy_${user?.id || 'guest'}`, JSON.stringify(merged)); } catch (_) {}
+    if (user?.id && !user?.isGuest) {
+      const { hidden, ...look } = merged;
+      supabase.from('profiles').update({ buddy: look }).eq('id', user.id).then(() => {}, () => {});
+    }
+  };
+
+  useEffect(() => { xRef.current = x; }, [x]);
+  useEffect(() => { dirRef.current = dir; }, [dir]);
+  useEffect(() => { walkRef.current = walking && !drag && !clap; }, [walking, drag, clap]);
+
+  useEffect(() => {
+    if (prefs.hidden) return;
+    let raf, last = performance.now();
+    const speed = level >= 3 ? 18 : 34;
+    const tick = (now) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (walkRef.current) {
+        const maxX = window.innerWidth - 80;
+        let nx = xRef.current + dirRef.current * speed * dt;
+        if (nx > maxX) { nx = maxX; setDir(-1); }
+        if (nx < 8) { nx = 8; setDir(1); }
+        xRef.current = nx;
+        setX(nx);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const pause = setInterval(() => {
+      setWalking(w => !w ? true : Math.random() > 0.35);
+      if (Math.random() > 0.7) setDir(d => -d);
+    }, 3500);
+    return () => { cancelAnimationFrame(raf); clearInterval(pause); };
+  }, [prefs.hidden, level]);
+
+  useEffect(() => {
+    if (prefs.hidden) return;
+    const t1 = setTimeout(() => setBubble(BUDDY_MOOD[level].t), 1500);
+    const t2 = setTimeout(() => setBubble(null), 6000);
+    const iv = setInterval(() => {
+      setBubble(BUDDY_MOOD[level].t);
+      setTimeout(() => setBubble(null), 4500);
+    }, 45000);
+    return () => { clearTimeout(t1); clearTimeout(t2); clearInterval(iv); };
+  }, [level, prefs.hidden]);
+
+  useEffect(() => {
+    if (!celebrate) return;
+    if (prefs.hidden) save({ hidden: false });
+    setClap(true);
+    setBubble('Eba! Vou ficar limpinho! 👏✨');
+    const t = setTimeout(() => { setClap(false); setBubble(null); }, 5000);
+    return () => clearTimeout(t);
+  }, [celebrate]);
+
+  const onDown = (e) => {
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setDrag({ sx: e.clientX, sy: e.clientY, ox: xRef.current, moved: false });
+  };
+  const onMove = (e) => {
+    if (!drag) return;
+    const mx = e.clientX - drag.sx, my = e.clientY - drag.sy;
+    if (!drag.moved && Math.hypot(mx, my) < 6) return;
+    if (!drag.moved) setDrag(d => ({ ...d, moved: true }));
+    const nx = drag.ox + mx;
+    xRef.current = nx;
+    setX(nx);
+    setDy(Math.min(0, my));
+  };
+  const onUp = () => {
+    if (!drag) return;
+    const wasMoved = drag.moved;
+    setDrag(null);
+    setDy(0);
+    if (!wasMoved) { setShowSheet(true); return; }
+    const w = window.innerWidth;
+    if (xRef.current < -30 || xRef.current > w - 40) { save({ hidden: true }); return; }
+    const clamped = Math.min(Math.max(8, xRef.current), w - 80);
+    xRef.current = clamped;
+    setX(clamped);
+  };
+
+  const pct = Math.round(Math.min(1, days / BUDDY_DAYS_DIRTY) * 100);
+
+  return (
+    <>
+      <style>{BUDDY_CSS}</style>
+      {prefs.hidden ? (
+        <button onClick={() => save({ hidden: false })} title="Mostrar meu bonequinho"
+          className="fixed right-0 z-[60] bg-white border border-slate-200 border-r-0 rounded-l-2xl shadow-lg pl-2 pr-1 py-1 active:scale-95 transition-all"
+          style={{ bottom: bottomOffset + 10 }}>
+          <BuddyFigure {...prefs} level={level} size={26}/>
+        </button>
+      ) : (
+        <div className="fixed z-[60] select-none touch-none" style={{ left: x, bottom: bottomOffset - dy, transition: drag ? 'none' : 'bottom .2s' }}
+          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+          {bubble && (
+            <div className="buddy-pop absolute bottom-full mb-1 left-1/2 -translate-x-1/2 whitespace-nowrap bg-white border-2 rounded-2xl px-3 py-1.5 text-[11px] font-black shadow-lg"
+              style={{ borderColor: clap ? '#16a34a' : BUDDY_MOOD[level].c, color: clap ? '#16a34a' : BUDDY_MOOD[level].c }}>
+              {bubble}
+            </div>
+          )}
+          {clap && <div className="absolute -top-6 left-0 right-0 text-center text-lg buddy-jump">🎉</div>}
+          <div className={clap ? 'buddy-jump' : walking && !drag ? 'buddy-bob' : ''} style={{ transform: `scaleX(${dir})` }}>
+            <BuddyFigure {...prefs} level={clap ? 0 : level} size={50} walking={walking && !drag && !clap} clapping={clap}/>
+          </div>
+        </div>
+      )}
+
+      {showSheet && (
+        <div className="fixed inset-0 z-[700] flex items-end justify-center" onClick={() => setShowSheet(false)}>
+          <div className="absolute inset-0 bg-black/40"/>
+          <div className="relative bg-white w-full max-w-md rounded-t-3xl p-5 pb-8 space-y-4 shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto"/>
+            <div className="flex items-center gap-4">
+              <div className="bg-slate-50 rounded-2xl p-2 flex-shrink-0"><BuddyFigure {...prefs} level={level} size={64}/></div>
+              <div className="flex-1 min-w-0">
+                <p className="text-lg font-black text-slate-900">Seu bonequinho</p>
+                <p className="text-xs font-black" style={{ color: BUDDY_MOOD[level].c }}>{BUDDY_MOOD[level].t}</p>
+                <div className="mt-2 h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div className="h-full rounded-full transition-all" style={{ width: `${100 - pct}%`, background: BUDDY_MOOD[level].c }}/>
+                </div>
+                <p className="text-[10px] text-slate-500 font-bold mt-1">
+                  {days >= BUDDY_DAYS_DIRTY ? 'Faz mais de 15 dias sem cuidado' : `Último cuidado há ${days} ${days === 1 ? 'dia' : 'dias'}`}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Personagem</p>
+              <div className="grid grid-cols-2 gap-2">
+                {[['m', 'Homem'], ['f', 'Mulher']].map(([v, l]) => (
+                  <button key={v} onClick={() => save({ gender: v })}
+                    className={`py-2.5 rounded-xl text-sm font-black border-2 ${prefs.gender === v ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600'}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Cor de pele</p>
+              <div className="flex gap-3">
+                {BUDDY_SKINS.map(c => (
+                  <button key={c} onClick={() => save({ skin: c })} aria-label="Cor de pele"
+                    className={`w-10 h-10 rounded-full border-4 ${prefs.skin === c ? 'border-blue-600 scale-110' : 'border-white shadow'} transition-all`} style={{ background: c }}/>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Roupa</p>
+              <div className="grid grid-cols-2 gap-2">
+                {[['normal', '👕 Normal'], ['natal', '🎅 Natal']].map(([v, l]) => (
+                  <button key={v} onClick={() => save({ outfit: v })}
+                    className={`py-2.5 rounded-xl text-sm font-black border-2 ${prefs.outfit === v ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600'}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+
+            <div ref={shareRef} style={{ position: 'absolute', left: -9999, top: 0 }} aria-hidden="true"><BuddyFigure {...prefs} level={0} size={200} clapping/></div>
+            {level === 0 && (
+              <button onClick={doShare} disabled={sharing}
+                className="w-full py-3 rounded-2xl bg-gradient-to-r from-blue-600 to-pink-600 text-white font-black text-sm flex items-center justify-center gap-2 disabled:opacity-60">
+                {sharing ? <Loader2 size={16} className="animate-spin"/> : <Share2 size={16}/>} Compartilhar meu bonequinho no estilo
+              </button>
+            )}
+            <p className="text-[11px] text-slate-500 font-bold text-center">Ele só fica limpinho quando você agenda um horário. Arraste para o lado para esconder.</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => { setShowSheet(false); save({ hidden: true }); }} className="py-3 rounded-2xl bg-slate-100 text-slate-600 font-black text-sm">Esconder</button>
+              <button onClick={() => { setShowSheet(false); onBook && onBook(); }} className="py-3 rounded-2xl bg-blue-600 text-white font-black text-sm">✂️ Agendar agora</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
 const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onUpdateStatus, MASTER_SERVICES: MS, isDark, onToggleDark }) => {
   const emptyBooking = { service: null, barber: null, price: null, date: null, time: null };
   const [view, setView] = useState('home'); // home | search | wallet | history | booking | success | profile | chats
@@ -4640,6 +5106,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
 
   const homeBanners = useBanners('home_gallery');
   const [useCoinsApp, setUseCoinsApp] = useState(false);
+  const successBuddyRef = useRef(null);
   const [geoStatus, setGeoStatus] = useState('loading');
   const requestLocation = useCallback(() => {
     if (!('geolocation' in navigator)) { setGeoStatus('unavailable'); return; }
@@ -4873,10 +5340,19 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
         <div className="w-24 h-24 bg-green-500 rounded-full flex items-center justify-center mb-6 shadow-xl shadow-green-200 animate-bounce"><CheckCircle size={48} className="text-white" /></div>
         <h2 className="text-3xl font-black text-slate-900 mb-2">Agendamento enviado! 🎉</h2>
         <p className="text-slate-500 text-sm mb-6">{bookingData.barber?.name || 'O profissional'} vai confirmar em breve.</p>
-        <div className="w-full max-w-xs bg-amber-50 border border-amber-200 rounded-2xl p-4 mb-8 flex items-center gap-3 text-left">
+        <div className="w-full max-w-xs bg-amber-50 border border-amber-200 rounded-2xl p-4 mb-4 flex items-center gap-3 text-left">
           <span className="text-3xl">🪙</span>
           <p className="text-xs font-bold text-amber-700">Quando o corte for confirmado, você ganha 1 moeda!</p>
         </div>
+        <div className="w-full max-w-xs bg-gradient-to-br from-blue-600 to-pink-600 rounded-3xl p-4 mb-6 text-white flex items-center gap-3 text-left">
+          <div ref={successBuddyRef} className="bg-white/95 rounded-2xl p-1 flex-shrink-0 buddy-jump"><BuddyFigure {...loadBuddyPrefs(user)} level={0} size={44} clapping/></div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-black">Seu bonequinho tá no estilo! ✨</p>
+            <button onClick={async () => { try { await shareBuddyImage(successBuddyRef.current?.querySelector('svg'), user?.name); } catch (_) {} }}
+              className="mt-2 px-3 py-2 bg-white text-blue-700 rounded-xl text-xs font-black flex items-center gap-1.5 active:scale-95 transition-all"><Share2 size={14}/> Compartilhar</button>
+          </div>
+        </div>
+        <ClientBuddy user={user} apps={myApps} celebrate bottomOffset={20} onBook={startBooking}/>
         <div className="w-full max-w-xs space-y-3">
           <button onClick={() => { setBookingData(emptyBooking); setStep(1); setView('home'); }}
             className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black text-sm active:scale-95 transition-all shadow-lg">Voltar ao início</button>
@@ -5478,6 +5954,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
         )}
       </main>
 
+      {showNav && !user?.isGuest && <ClientBuddy user={user} apps={myApps} onBook={startBooking} bottomOffset={92}/>}
       {showNav && (
         <BottomNavBar activeTab={view} setActiveTab={setView} tabs={navTabs} tabLabels={navLabels} tabIcons={navIcons}
           badges={{ history: myApps.filter(a => a.status === 'pending').length, chats: unreadClientChats }} />
@@ -6377,6 +6854,7 @@ const loyDateLabel = (iso) => {
 };
 
 const SUB_STATUS = {
+  pendente:  { l: 'Pedido novo', c: 'bg-blue-100 text-blue-700' },
   ativa:     { l: 'Ativa',     c: 'bg-green-100 text-green-700' },
   pausada:   { l: 'Pausada',   c: 'bg-amber-100 text-amber-700' },
   cancelada: { l: 'Cancelada', c: 'bg-slate-200 text-slate-500' },
@@ -6784,13 +7262,15 @@ const LoyaltySection = ({ user, isGuest, sb, clients = [], avgTicket = 0, onUpda
   const filtered = subs.filter(s => {
     if (filter === 'ativa' && !(s.status === 'ativa' && !isOverdue(s))) return false;
     if (filter === 'vencida' && !isOverdue(s)) return false;
-    if (filter === 'inativa' && s.status === 'ativa') return false;
+    if (filter === 'inativa' && (s.status === 'ativa' || s.status === 'pendente')) return false;
+    if (filter === 'pendente' && s.status !== 'pendente') return false;
     if (search.trim() && !(s.client_name || '').toLowerCase().includes(search.trim().toLowerCase())) return false;
     return true;
   });
 
   const filters = [
     { id: 'todos', l: 'Todos', n: subs.length },
+    { id: 'pendente', l: 'Pedidos', n: subs.filter(s => s.status === 'pendente').length },
     { id: 'ativa', l: 'Ativos', n: subs.filter(s => s.status === 'ativa' && !isOverdue(s)).length },
     { id: 'vencida', l: 'Vencidos', n: overdueCount },
     { id: 'inativa', l: 'Inativos', n: subs.filter(s => s.status !== 'ativa').length },
@@ -6845,6 +7325,16 @@ const LoyaltySection = ({ user, isGuest, sb, clients = [], avgTicket = 0, onUpda
           </div>
         </div>
 
+        {s.status === 'pendente' && (
+          <div className="mb-3 p-3 bg-blue-50 border border-blue-200 rounded-xl">
+            <p className="text-[11px] font-black text-blue-700 mb-2">📲 Pedido de assinatura pelo seu link. Combine o pagamento e confirme:</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => patchSub(s, { status: 'cancelada' })} className="py-2 rounded-lg bg-white border border-slate-200 text-slate-600 text-[11px] font-black">Recusar</button>
+              <button onClick={() => patchSub(s, { status: 'ativa', started_at: today, renews_at: addDaysISO(today, 30), uses_in_cycle: 0 })}
+                className="py-2 rounded-lg bg-green-600 text-white text-[11px] font-black">✓ Confirmar</button>
+            </div>
+          </div>
+        )}
         <div className="flex gap-2">
           <button onClick={() => registerUse(s)} disabled={busyId === s.id || s.status !== 'ativa' || limitReached}
             className="flex-1 py-2.5 bg-purple-600 text-white rounded-xl text-[11px] font-black flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed">

@@ -150,6 +150,54 @@ serve(async (req) => {
 
     const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
+    if (mode === "sub_request") {
+      const { data: sub } = await supabase.from("subscriptions").select("id, plan_name, client_name, created_at, status")
+        .eq("barber_id", payload.barber_id).eq("client_id", String(payload.client_id)).eq("status", "pendente")
+        .order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (!sub || Date.now() - new Date(sub.created_at).getTime() > 5 * 60000) return json({ success: true, sent: 0 });
+      const { data: dest } = await supabase.from("profiles").select("push_token, ios_push_token").eq("id", payload.barber_id).maybeSingle();
+      const sent = await sendFcm(tokensOf(dest ? [dest] : []), "💜 Novo pedido de assinatura", `${sub.client_name || "Um cliente"} quer assinar "${sub.plan_name}". Abra o app para confirmar.`, { tipo: "assinatura" });
+      return json({ success: true, sent });
+    }
+
+    if (mode === "buddy_reminders") {
+      const cronOk = !!Deno.env.get("CRON_SECRET") && req.headers.get("x-cron-secret") === Deno.env.get("CRON_SECRET");
+      if (!cronOk) {
+        const { data: okAdmin } = await supabase.rpc("admin_login", { p_user: admin_user || "", p_pass: admin_pass || "" });
+        if (!okAdmin) return json({ error: "Acesso negado." }, 403);
+      }
+      const now = Date.now();
+      const since15 = new Date(now - 15 * 86400000).toISOString();
+      const since7 = new Date(now - 7 * 86400000).toISOString();
+      const since3 = new Date(now - 3 * 86400000).toISOString();
+      const { data: clients } = await supabase.from("profiles")
+        .select("id, name, buddy, push_token, ios_push_token, buddy_reminded_at, created_at")
+        .eq("role", "client").lt("created_at", since3)
+        .or("push_token.not.is.null,ios_push_token.not.is.null")
+        .or(`buddy_reminded_at.is.null,buddy_reminded_at.lt.${since7}`);
+      const list = clients || [];
+      const recent = new Set<string>();
+      for (let i = 0; i < list.length; i += 300) {
+        const ids = list.slice(i, i + 300).map((c: any) => String(c.id));
+        const { data: apps } = await supabase.from("appointments").select("client_id").in("client_id", ids).gte("created_at", since15);
+        apps?.forEach((a: any) => recent.add(String(a.client_id)));
+      }
+      const targets = list.filter((c: any) => !recent.has(String(c.id)));
+      let sent = 0;
+      const msgs = [
+        "Seu bonequinho está precisando de cuidados! ✂️ Agende um horário e deixe ele no estilo.",
+        "Socorro! Seu bonequinho tá todo bagunçado 😅 Que tal agendar um corte?",
+        "Faz tempo, hein? Seu bonequinho sente falta de um trato. Agende pelo app! ✨",
+      ];
+      for (const c of targets) {
+        const female = c.buddy?.gender === "f";
+        const body = female ? msgs[(sent + 1) % 3].replace("Seu bonequinho", "Sua bonequinha").replace("seu bonequinho", "sua bonequinha").replace("todo bagunçado", "toda bagunçada").replace("ele no estilo", "ela no estilo").replace("sente falta", "sente falta") : msgs[sent % 3];
+        sent += await sendFcm(tokensOf([c]), "🧍 Seu personagem precisa de você", body, { tipo: "bonequinho" });
+        await supabase.from("profiles").update({ buddy_reminded_at: new Date().toISOString() }).eq("id", c.id);
+      }
+      return json({ success: true, candidatos: targets.length, sent });
+    }
+
     if (mode === "chat_message") {
       const { data: msg } = await supabase.from("chat_messages")
         .select("id, barber_id, client_id, sender_role, message, barber_name, client_name, created_at, push_sent_at")
