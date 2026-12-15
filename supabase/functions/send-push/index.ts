@@ -160,6 +160,61 @@ serve(async (req) => {
       return json({ success: true, sent });
     }
 
+    if (mode === "auto_engagement") {
+      const cronOk = !!Deno.env.get("CRON_SECRET") && req.headers.get("x-cron-secret") === Deno.env.get("CRON_SECRET");
+      if (!cronOk) {
+        const { data: okAdmin } = await supabase.rpc("admin_login", { p_user: admin_user || "", p_pass: admin_pass || "" });
+        if (!okAdmin) return json({ error: "Acesso negado." }, 403);
+      }
+      const now = Date.now();
+      const iso = (d: number) => new Date(now - d * 86400000).toISOString();
+      const role = payload.audience === "clients" ? "client" : "barber";
+      const gapDays = role === "barber" ? 6 : 13;
+      const { data: people } = await supabase.from("profiles")
+        .select("id, name, is_visible, push_token, ios_push_token, engage_reminded_at, buddy_reminded_at")
+        .eq("role", role)
+        .or("push_token.not.is.null,ios_push_token.not.is.null")
+        .or(`engage_reminded_at.is.null,engage_reminded_at.lt.${iso(gapDays)}`);
+      const list = (people || []).filter((p: any) => role === "barber" || !p.buddy_reminded_at || p.buddy_reminded_at < iso(5));
+
+      const busy = new Set<string>();
+      if (role === "barber" && list.length) {
+        for (let i = 0; i < list.length; i += 300) {
+          const ids = list.slice(i, i + 300).map((p: any) => p.id);
+          const { data: apps } = await supabase.from("appointments").select("barber_id").in("barber_id", ids).gte("created_at", iso(7));
+          apps?.forEach((a: any) => busy.add(String(a.barber_id)));
+        }
+      }
+
+      const week = Math.floor(now / (7 * 86400000));
+      const barberTips = [
+        ["💜 Renda todo mês", "Crie um plano de assinatura e seus clientes aparecem no seu link para assinar."],
+        ["🔔 Agenda com buraco?", "Mande um aviso para seus clientes direto pelo app. Você tem 5 por semana!"],
+        ["🪙 Cliente fiel volta", "Defina o valor da sua moeda: cada corte vira desconto e o cliente volta mais."],
+        ["💬 Fale com seus clientes", "Agora você pode puxar conversa no chat com quem já agendou com você."],
+      ];
+      const clientTips = [
+        ["🪙 Suas moedas", "Cada corte vira moeda de desconto com seu profissional. Confira no app!"],
+        ["🧍 Seu bonequinho", "Já personalizou seu bonequinho? Escolha a roupa e a cor de pele no app."],
+        ["💬 Chat com o profissional", "Tirou uma dúvida? Fale direto com seu profissional pelo chat do app."],
+      ];
+      let sent = 0;
+      for (const p of list) {
+        let title: string, body: string;
+        if (role === "barber" && !p.is_visible) {
+          title = "Salão Digital"; body = "Seu perfil está quase pronto! Ative para começar a receber clientes.";
+        } else if (role === "barber" && !busy.has(String(p.id))) {
+          title = "📲 Bora encher a agenda?"; body = "Mande seu link para os clientes agendarem com você pelo app.";
+        } else {
+          const tips = role === "barber" ? barberTips : clientTips;
+          [title, body] = tips[(week + String(p.id).length) % tips.length];
+        }
+        sent += await sendFcm(tokensOf([p]), title, body, { tipo: "engajamento" });
+        await supabase.from("profiles").update({ engage_reminded_at: new Date().toISOString() }).eq("id", p.id);
+      }
+      return json({ success: true, candidatos: list.length, sent });
+    }
+
     if (mode === "buddy_reminders") {
       const cronOk = !!Deno.env.get("CRON_SECRET") && req.headers.get("x-cron-secret") === Deno.env.get("CRON_SECRET");
       if (!cronOk) {
@@ -167,7 +222,7 @@ serve(async (req) => {
         if (!okAdmin) return json({ error: "Acesso negado." }, 403);
       }
       const now = Date.now();
-      const since15 = new Date(now - 15 * 86400000).toISOString();
+      const since15 = new Date(now - 13 * 86400000).toISOString();
       const since7 = new Date(now - 7 * 86400000).toISOString();
       const since3 = new Date(now - 3 * 86400000).toISOString();
       const { data: clients } = await supabase.from("profiles")

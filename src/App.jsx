@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import imgMao from './img/mao.jpg';
 import imgMp from './img/mp.jpg';
 import imgPopup from './img/popup.png';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import {
   Scissors, User, Calendar, MapPin, Star, CheckCircle2, LogOut, Bell, DollarSign,
@@ -29,6 +29,24 @@ if (Capacitor.isNativePlatform()) {
 }
 
 const APP_VERSION = 'v6.2';
+
+const CapAppPlugin = registerPlugin('App');
+const CapBrowser = registerPlugin('Browser');
+const ANDROID_AUTH_REDIRECT = 'com.barber.salaodigital://auth-callback';
+const isAndroidApp = () => { try { return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android'; } catch (_) { return false; } };
+
+const completeNativeOAuth = async (url) => {
+  if (!url || !url.startsWith(ANDROID_AUTH_REDIRECT)) return false;
+  const u = new URL(url.replace(ANDROID_AUTH_REDIRECT, 'https://cb.local/'));
+  const hash = new URLSearchParams((u.hash || '').replace(/^#/, ''));
+  const code = u.searchParams.get('code');
+  const access_token = hash.get('access_token');
+  const refresh_token = hash.get('refresh_token');
+  if (code) await supabase.auth.exchangeCodeForSession(code);
+  else if (access_token && refresh_token) await supabase.auth.setSession({ access_token, refresh_token });
+  try { await CapBrowser.close(); } catch (_) {}
+  return true;
+};
 
 
 
@@ -580,7 +598,7 @@ const DarkModeToggle = ({ isDark, onToggle }) => (
 // ─── GOAL CARD ────────────────────────────────────────────────────────────────
 // ─── BOTTOM NAVIGATION (estilo Instagram) ─────────────────────────────────────
 const BottomNavBar = ({ activeTab, setActiveTab, tabs, tabLabels, tabIcons, badges = {} }) => (
-  <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 flex items-stretch z-30 shadow-[0_-2px_12px_rgba(0,0,0,0.06)]">
+  <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 flex items-stretch z-30 shadow-[0_-2px_12px_rgba(0,0,0,0.06)]" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
     {tabs.map(tab => {
       const Icon = tabIcons[tab];
       const active = activeTab === tab;
@@ -1618,7 +1636,7 @@ const AdminDashboard = () => {
             </div>
             <div className="bg-blue-950/40 border border-blue-700 rounded-xl p-4 space-y-2">
               <p className="text-sm font-black text-blue-100">🧍 Lembrete do bonequinho</p>
-              <p className="text-[11px] text-blue-200">Envia para clientes sem agendar há 15 dias (no máximo 1 vez por semana para cada um). Também roda sozinho todo dia se o agendamento automático estiver ligado no Supabase.</p>
+              <p className="text-[11px] text-blue-200">Envia para clientes sem agendar há 13 dias (no máximo 1 vez por semana para cada um). Também roda sozinho todo dia se o agendamento automático estiver ligado no Supabase.</p>
               <button onClick={async()=>{ setPushSending(true); try { const r=await invokeAdmin('send-push',{ mode:'buddy_reminders' }); setPushResult(`🧍 ${r.candidatos||0} clientes · ${r.sent||0} celulares`);} catch(e){ setPushResult('Erro: '+e.message);} setPushSending(false); }}
                 disabled={pushSending} className="w-full py-2.5 bg-blue-600 text-white rounded-xl font-black text-xs disabled:opacity-40">Enviar lembretes agora</button>
             </div>
@@ -2530,6 +2548,16 @@ const AuthScreen = ({ userType, onBack, onLogin, onRegister, isDark, onToggleDar
     setError('');
     setGoogleLoading(true);
     try {
+      if (isAndroidApp()) {
+        const { data, error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: { redirectTo: ANDROID_AUTH_REDIRECT, skipBrowserRedirect: true },
+        });
+        if (error) throw error;
+        await CapBrowser.open({ url: data.url, presentationStyle: 'popover' });
+        setTimeout(() => setGoogleLoading(false), 1500);
+        return;
+      }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: { redirectTo: window.location.origin },
@@ -2635,6 +2663,21 @@ const AuthScreen = ({ userType, onBack, onLogin, onRegister, isDark, onToggleDar
 
   useEffect(() => {
     checkSocialSession();
+  }, []);
+
+  useEffect(() => {
+    if (!isAndroidApp()) return;
+    let handle;
+    CapAppPlugin.addListener('appUrlOpen', async ({ url }) => {
+      try {
+        if (await completeNativeOAuth(url)) await checkSocialSession();
+      } catch (e) {
+        setError('Não foi possível concluir o login com o Google. Tente novamente.');
+      } finally {
+        setGoogleLoading(false);
+      }
+    }).then(h => { handle = h; }).catch(() => {});
+    return () => { try { handle && handle.remove(); } catch (_) {} };
   }, []);
 
   const handleSaveSocialPhone = async () => {
@@ -4718,7 +4761,7 @@ const ClientSubscriptionCard = ({ sub, barber, isDark, onOpenPro }) => {
 
 // ─── CLIENT APP ───────────────────────────────────────────────────────────────
 const BUDDY_SKINS = ['#f9d7b5', '#e8b98f', '#c68b5e', '#8d5a3b', '#5c3a24'];
-const BUDDY_DAYS_DIRTY = 15;
+const BUDDY_DAYS_DIRTY = 13;
 
 const buddyDaysSinceCare = (apps) => {
   const valid = (apps || []).filter(a => a.status !== 'rejected' && a.status !== 'cancelled');
@@ -4728,7 +4771,7 @@ const buddyDaysSinceCare = (apps) => {
   return Math.max(0, Math.floor((Date.now() - last) / 86400000));
 };
 
-const buddyLevel = (days) => days < 7 ? 0 : days < 11 ? 1 : days < BUDDY_DAYS_DIRTY ? 2 : 3;
+const buddyLevel = (days) => days < 6 ? 0 : days < 9 ? 1 : days < BUDDY_DAYS_DIRTY ? 2 : 3;
 
 const BUDDY_MOOD = [
   { t: 'Tô limpinho e no estilo! ✨', c: '#16a34a' },
@@ -4841,8 +4884,53 @@ const loadBuddyPrefs = (user) => {
   } catch (_) { return { ...def, ...(user?.buddy || {}) }; }
 };
 
+const showBuddySharePreview = (dataUrl, text) => {
+  const old = document.getElementById('buddy-share-preview');
+  if (old) old.remove();
+  const wrap = document.createElement('div');
+  wrap.id = 'buddy-share-preview';
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;gap:14px;font-family:system-ui,-apple-system,sans-serif';
+  const img = document.createElement('img');
+  img.src = dataUrl;
+  img.alt = 'Meu bonequinho';
+  img.style.cssText = 'max-width:100%;max-height:62vh;border-radius:24px;box-shadow:0 10px 40px rgba(0,0,0,.5);-webkit-touch-callout:default;user-select:auto';
+  const hint = document.createElement('p');
+  hint.textContent = 'Segure a imagem para salvar ou compartilhar 📲';
+  hint.style.cssText = 'color:#fff;font-weight:800;font-size:14px;text-align:center;margin:0';
+  const wa = document.createElement('a');
+  wa.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+  wa.target = '_blank';
+  wa.rel = 'noreferrer';
+  wa.textContent = 'Mandar o link no WhatsApp';
+  wa.style.cssText = 'background:#22c55e;color:#fff;font-weight:900;font-size:15px;padding:14px 22px;border-radius:16px;text-decoration:none;width:100%;max-width:340px;text-align:center';
+  const close = document.createElement('button');
+  close.textContent = 'Fechar';
+  close.style.cssText = 'background:transparent;color:#cbd5e1;font-weight:800;font-size:14px;border:0;padding:8px';
+  close.onclick = () => wrap.remove();
+  wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
+  wrap.append(img, hint, wa, close);
+  document.body.appendChild(wrap);
+};
+
+const buddySvgToImage = async (svgEl) => {
+  const clone = svgEl.cloneNode(true);
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.setAttribute('width', '460');
+  clone.setAttribute('height', '644');
+  clone.querySelectorAll('text').forEach(t => t.remove());
+  clone.querySelectorAll('[class]').forEach(n => n.removeAttribute('class'));
+  const xml = new XMLSerializer().serializeToString(clone);
+  const load = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+  try {
+    return await load('data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(xml))));
+  } catch (_) {
+    const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml' }));
+    try { return await load(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 2000); }
+  }
+};
+
 const shareBuddyImage = async (svgEl, name) => {
-  if (!svgEl) return;
+  if (!svgEl) throw new Error('sem desenho');
   const W = 1080, H = 1350;
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
@@ -4858,25 +4946,28 @@ const shareBuddyImage = async (svgEl, name) => {
   ctx.fillText('Tô no estilo! ✨', W / 2, 190);
   ctx.font = '700 42px system-ui, -apple-system, sans-serif';
   ctx.fillText(name ? `${name.split(' ')[0]} acabou de agendar` : 'Acabei de agendar', W / 2, 260);
-  const xml = new XMLSerializer().serializeToString(svgEl);
-  const img = new Image();
-  await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml); });
   ctx.fillStyle = 'rgba(255,255,255,0.95)';
   ctx.beginPath(); ctx.arc(W / 2, 680, 330, 0, Math.PI * 2); ctx.fill();
+  const img = await buddySvgToImage(svgEl);
   ctx.drawImage(img, W / 2 - 230, 360, 460, 644);
   ctx.fillStyle = '#fff';
   ctx.font = '900 64px system-ui, -apple-system, sans-serif';
   ctx.fillText('✂️ Salão Digital', W / 2, 1150);
   ctx.font = '700 40px system-ui, -apple-system, sans-serif';
   ctx.fillText('salaodigital.app.br', W / 2, 1220);
-  const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
-  const file = new File([blob], 'meu-bonequinho-salao-digital.png', { type: 'image/png' });
   const text = 'Meu bonequinho tá no estilo! ✨ Agendei pelo Salão Digital: https://salaodigital.app.br';
+  const dataUrl = canvas.toDataURL('image/png');
   try {
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text }); return; }
-  } catch (e) { if (e?.name === 'AbortError') return; }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+    const blob = await (await fetch(dataUrl)).blob();
+    const file = new File([blob], 'meu-bonequinho-salao-digital.png', { type: 'image/png' });
+    if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], text });
+      return;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+  }
+  showBuddySharePreview(dataUrl, text);
 };
 
 const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 }) => {
@@ -4910,7 +5001,7 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
   const doShare = async () => {
     setSharing(true);
     try { await shareBuddyImage(shareRef.current?.querySelector('svg'), user?.name); }
-    catch (_) { alert('Não foi possível gerar a imagem agora.'); }
+    catch (e) { alert('Não foi possível gerar a imagem agora. (' + ((e && e.message) || 'erro') + ')'); }
     setSharing(false);
   };
   const dirRef = useRef(dir);
@@ -5122,7 +5213,7 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
                   <div className="h-full rounded-full transition-all" style={{ width: `${100 - pct}%`, background: BUDDY_MOOD[level].c }}/>
                 </div>
                 <p className="text-[10px] text-slate-500 font-bold mt-1">
-                  {days >= BUDDY_DAYS_DIRTY ? 'Faz mais de 15 dias sem cuidado' : `Último cuidado há ${days} ${days === 1 ? 'dia' : 'dias'}`}
+                  {days >= BUDDY_DAYS_DIRTY ? 'Faz 13 dias ou mais sem cuidado' : `Último cuidado há ${days} ${days === 1 ? 'dia' : 'dias'}`}
                 </p>
               </div>
             </div>
@@ -5158,12 +5249,10 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
             </div>
 
             <div ref={shareRef} style={{ position: 'absolute', left: -9999, top: 0 }} aria-hidden="true"><BuddyFigure {...prefs} level={0} size={200} clapping/></div>
-            {level === 0 && (
-              <button onClick={doShare} disabled={sharing}
-                className="w-full py-3 rounded-2xl bg-gradient-to-r from-blue-600 to-pink-600 text-white font-black text-sm flex items-center justify-center gap-2 disabled:opacity-60">
-                {sharing ? <Loader2 size={16} className="animate-spin"/> : <Share2 size={16}/>} Compartilhar meu bonequinho no estilo
-              </button>
-            )}
+            <button onClick={doShare} disabled={sharing}
+              className="w-full py-3 rounded-2xl bg-gradient-to-r from-blue-600 to-pink-600 text-white font-black text-sm flex items-center justify-center gap-2 disabled:opacity-60">
+              {sharing ? <Loader2 size={16} className="animate-spin"/> : <Share2 size={16}/>} Compartilhar meu bonequinho
+            </button>
             <p className="text-[11px] text-slate-500 font-bold text-center">Ele só fica limpinho quando você agenda um horário. Arraste para o lado para esconder.</p>
             <div className="grid grid-cols-2 gap-2">
               <button onClick={() => { setShowSheet(false); save({ hidden: true }); }} className="py-3 rounded-2xl bg-slate-100 text-slate-600 font-black text-sm">Esconder</button>
@@ -5424,6 +5513,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
           <ArrowLeft size={16} /> Voltar
         </button>
         <PublicBarberPage key={profileBarber.id} barber={profileBarber} embedded clientUser={user} />
+        {!user?.isGuest && <ClientBuddy user={user} apps={myApps} onBook={startBooking} bottomOffset={130}/>}
       </div>
     );
   }
@@ -5443,7 +5533,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
           <div ref={successBuddyRef} className="bg-white/95 rounded-2xl p-1 flex-shrink-0 buddy-jump"><BuddyFigure {...loadBuddyPrefs(user)} level={0} size={44} clapping/></div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-black">Seu bonequinho tá no estilo! ✨</p>
-            <button onClick={async () => { try { await shareBuddyImage(successBuddyRef.current?.querySelector('svg'), user?.name); } catch (_) {} }}
+            <button onClick={async () => { try { await shareBuddyImage(successBuddyRef.current?.querySelector('svg'), user?.name); } catch (e) { alert('Não foi possível gerar a imagem agora. (' + ((e && e.message) || 'erro') + ')'); } }}
               className="mt-2 px-3 py-2 bg-white text-blue-700 rounded-xl text-xs font-black flex items-center gap-1.5 active:scale-95 transition-all"><Share2 size={14}/> Compartilhar</button>
           </div>
         </div>
@@ -6049,7 +6139,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
         )}
       </main>
 
-      {showNav && !user?.isGuest && <ClientBuddy user={user} apps={myApps} onBook={startBooking} bottomOffset={150}/>}
+      {!user?.isGuest && <ClientBuddy user={user} apps={myApps} onBook={startBooking} bottomOffset={showNav ? 150 : 175}/>}
       {showNav && (
         <BottomNavBar activeTab={view} setActiveTab={setView} tabs={navTabs} tabLabels={navLabels} tabIcons={navIcons}
           badges={{ history: myApps.filter(a => a.status === 'pending').length, chats: unreadClientChats }} />
@@ -6234,6 +6324,7 @@ const ChatInbox = ({ role, me, isGuest, people = [], onUnreadChange }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(null);
+  const [peopleSearch, setPeopleSearch] = useState('');
   const myCol = role === 'barber' ? 'barber_id' : 'client_id';
   const otherCol = role === 'barber' ? 'client_id' : 'barber_id';
 
@@ -6264,9 +6355,11 @@ const ChatInbox = ({ role, me, isGuest, people = [], onUnreadChange }) => {
   }, [load, me?.id, isGuest, role, myCol]);
 
   const personOf = (id) => people.find(p => String(p.id) === String(id));
-  const startable = role === 'client'
+  const startableAll = role === 'client'
     ? people.filter(p => p.is_visible !== false && !rows.some(r => String(r.otherId) === String(p.id)))
-    : [];
+    : people.filter(p => !rows.some(r => String(r.otherId) === String(p.id)));
+  const q = peopleSearch.trim().toLowerCase();
+  const startable = (q ? startableAll.filter(p => (p.name || '').toLowerCase().includes(q)) : startableAll).slice(0, q ? 50 : 20);
 
   if (open) {
     const p = personOf(open.otherId);
@@ -6289,7 +6382,7 @@ const ChatInbox = ({ role, me, isGuest, people = [], onUnreadChange }) => {
       {loading && <div className="flex justify-center py-8"><Loader2 size={22} className="animate-spin text-slate-400"/></div>}
       {!loading && !error && !isGuest && rows.length === 0 && (
         <div className="p-10 text-center border-2 border-dashed border-slate-200 rounded-2xl text-slate-400 text-sm">
-          {role === 'barber' ? 'Nenhuma conversa ainda. Quando um cliente te mandar mensagem, ela aparece aqui.' : 'Nenhuma conversa ainda. Escolha um profissional abaixo para começar.'}
+          {role === 'barber' ? (people.length ? 'Nenhuma conversa ainda. Escolha um cliente abaixo para mandar mensagem.' : 'Nenhuma conversa ainda. Quando um cliente com conta agendar, você pode falar com ele por aqui.') : 'Nenhuma conversa ainda. Escolha um profissional abaixo para começar.'}
         </div>
       )}
       {rows.map(r => {
@@ -6316,15 +6409,22 @@ const ChatInbox = ({ role, me, isGuest, people = [], onUnreadChange }) => {
       })}
       {!isGuest && startable.length > 0 && (
         <div className="pt-4">
-          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 ml-1">Iniciar nova conversa</p>
+          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 ml-1">{role === 'barber' ? 'Falar com quem já agendou com você' : 'Iniciar nova conversa'}</p>
+          {startableAll.length > 8 && (
+            <input value={peopleSearch} onChange={e => setPeopleSearch(e.target.value)} placeholder={role === 'barber' ? 'Buscar cliente pelo nome' : 'Buscar profissional'}
+              className="w-full mb-2 bg-white border-2 border-slate-200 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-blue-500"/>
+          )}
           <div className="space-y-2">
             {startable.map(p => (
-              <button key={p.id} onClick={() => setOpen({ otherId: p.id, barberName: p.name })}
+              <button key={p.id} onClick={() => setOpen(role === 'barber' ? { otherId: p.id, clientName: p.name } : { otherId: p.id, barberName: p.name })}
                 className="w-full bg-white p-3 rounded-2xl border border-slate-100 flex items-center gap-3 text-left active:scale-[0.99]">
                 <div className="w-10 h-10 rounded-full bg-slate-100 overflow-hidden flex items-center justify-center flex-shrink-0">
                   {p.avatar_url ? <img src={p.avatar_url} alt="" className="w-full h-full object-cover"/> : <User size={16} className="text-slate-400"/>}
                 </div>
-                <p className="flex-1 font-bold text-slate-900 text-sm truncate">{p.name || 'Profissional'}</p>
+                <div className="flex-1 min-w-0">
+                  <p className="font-bold text-slate-900 text-sm truncate">{p.name || (role === 'barber' ? 'Cliente' : 'Profissional')}</p>
+                  {role === 'barber' && p.lastDate && <p className="text-[10px] text-slate-400 font-bold">Último horário: {String(p.lastDate).split('-').reverse().join('/')}</p>}
+                </div>
                 <MessageCircle size={18} className="text-green-600"/>
               </button>
             ))}
@@ -7927,6 +8027,32 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
   const effectiveUser = isGuestBarber ? guestBarberState : user;
   const effectiveOnUpdateProfile = isGuestBarber ? setGuestBarberState : onUpdateProfile;
   const [unreadChats, reloadUnreadChats] = useUnreadChats(effectiveUser?.id, 'barber', isGuestBarber);
+  const [pendingSubCount, setPendingSubCount] = useState(0);
+  const loadPendingSubs = useCallback(async () => {
+    if (!effectiveUser?.id || isGuestBarber) return;
+    const { count } = await sb.from('subscriptions').select('id', { count: 'exact', head: true }).eq('barber_id', effectiveUser.id).eq('status', 'pendente');
+    setPendingSubCount(count || 0);
+  }, [effectiveUser?.id, isGuestBarber]);
+  useEffect(() => {
+    loadPendingSubs();
+    if (!effectiveUser?.id || isGuestBarber) return;
+    const ch = sb.channel(`subs-pend-${effectiveUser.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'subscriptions', filter: `barber_id=eq.${effectiveUser.id}` }, loadPendingSubs)
+      .subscribe();
+    const onVis = () => { if (!document.hidden) loadPendingSubs(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { sb.removeChannel(ch); document.removeEventListener('visibilitychange', onVis); };
+  }, [loadPendingSubs]);
+  const pastClients = useMemo(() => {
+    const map = new Map();
+    (appointments || []).forEach(a => {
+      if (!a.client_id || String(a.barber_id) !== String(effectiveUser?.id)) return;
+      const k = String(a.client_id);
+      if (!map.has(k)) map.set(k, { id: a.client_id, name: a.client_name, phone: a.phone, lastDate: a.date });
+      else if ((a.date || '') > (map.get(k).lastDate || '')) map.get(k).lastDate = a.date;
+    });
+    return [...map.values()].sort((x, y) => String(y.lastDate || '').localeCompare(String(x.lastDate || '')));
+  }, [appointments, effectiveUser?.id]);
   useEffect(() => {
     if (user?.id && !isGuestBarber && !user?.isGuest) setupPushNotifications(user.id);
   }, [user?.id, isGuestBarber]);
@@ -9456,6 +9582,17 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
               )}
             </section>
 
+            {pendingSubCount > 0 && (
+              <button onClick={() => setActiveTab('loyalty')}
+                className="w-full flex items-center gap-3 p-4 rounded-2xl bg-purple-600 text-white shadow-lg active:scale-[0.98] transition-all animate-pulse">
+                <span className="w-10 h-10 rounded-full bg-white text-purple-700 font-black text-lg flex items-center justify-center flex-shrink-0">{pendingSubCount}</span>
+                <span className="flex-1 text-left">
+                  <span className="block font-black text-sm">{pendingSubCount === 1 ? 'Novo pedido de assinatura' : `${pendingSubCount} pedidos de assinatura`}</span>
+                  <span className="block text-[11px] font-bold text-white/90">Toque para confirmar ou recusar</span>
+                </span>
+                <ChevronRight size={20}/>
+              </button>
+            )}
             <BarberBroadcastCard me={effectiveUser} isGuest={isGuestBarber}/>
 
             {/* Status do plano */}
@@ -9546,7 +9683,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
         {/* ══════════════════════════ CHAT COM CLIENTES ══════════════════════════ */}
         {activeTab === 'chat' && (
           <div className="p-4 max-w-md mx-auto">
-            <ChatInbox role="barber" me={effectiveUser} isGuest={isGuestBarber} onUnreadChange={reloadUnreadChats}/>
+            <ChatInbox role="barber" me={effectiveUser} isGuest={isGuestBarber} people={pastClients} onUnreadChange={reloadUnreadChats}/>
           </div>
         )}
 
@@ -9570,7 +9707,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
         tabs={tabs}
         tabLabels={tabLabels}
         tabIcons={tabIcons}
-        badges={{ chat: unreadChats }}
+        badges={{ chat: unreadChats, config: pendingSubCount }}
       />
     </div>
   );

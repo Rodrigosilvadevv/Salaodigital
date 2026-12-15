@@ -2,7 +2,7 @@
 <html lang="pt-br">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Salão Digital</title>
     
     <link rel="icon" href="/icon.png" />
@@ -27,14 +27,58 @@
         background-color: #0f172a;
         overscroll-behavior-y: contain; /* Evita o "puxar para atualizar" que quebra o clima de app */
       }
+      /* Só rola na vertical: nada de página "escorregando" para os lados */
+      html, body, #root {
+        max-width: 100%;
+        overflow-x: hidden;
+        overscroll-behavior-x: none;
+      }
+      @supports (overflow-x: clip) {
+        html, body, #root { overflow-x: clip; }
+      }
+      html, body { overflow-y: visible; height: auto; }
+      html { -webkit-text-size-adjust: 100%; -moz-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; }
+      /* Carrosséis horizontais continuam funcionando */
+      .overflow-x-auto { touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
+      img, video { max-width: 100%; }
+      /* iOS/Android dão zoom ao focar campo com fonte < 16px. Em telas de toque forçamos 16px. */
+      /* Fonte mínima 16px em campos: impede o zoom automático ao digitar (iOS/Android/WebView) */
+      @media (pointer: coarse), (max-width: 1024px) {
+        input, textarea, select, [contenteditable] { font-size: 16px !important; }
+      }
+      /* Toque só faz scroll/clique — nunca zoom por duplo toque */
+      *, *::before, *::after { touch-action: manipulation; }
+      .overflow-x-auto, .overflow-x-auto * { touch-action: pan-x pan-y; }
     </style>
-    <script type="module" crossorigin src="/assets/index-C6hvZ6Hx.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DegzD_qn.css">
+    <script type="module" crossorigin src="/assets/index-CykM5CQJ.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-B3h6gOAw.css">
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"></div>
 
     <script>
+      // Bloqueia zoom por pinça / duplo toque (iOS ignora user-scalable=no)
+      document.addEventListener('gesturestart', function (e) { e.preventDefault(); }, { passive: false });
+      document.addEventListener('touchmove', function (e) { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+      var __isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      var __lastTouch = 0;
+      if (__isIOS) document.addEventListener('touchend', function (e) {
+        var now = Date.now();
+        var t = e.target && e.target.tagName;
+        if (now - __lastTouch < 300 && t !== 'INPUT' && t !== 'TEXTAREA' && t !== 'SELECT') e.preventDefault();
+        __lastTouch = now;
+      }, { passive: false });
+
+      // Se o navegador ainda assim aproximar, volta a escala para 1 ao sair do campo
+      (function () {
+        var vp = document.querySelector('meta[name=viewport]');
+        var base = vp.getAttribute('content');
+        document.addEventListener('focusout', function () {
+          vp.setAttribute('content', base + ', shrink-to-fit=no');
+          setTimeout(function () { vp.setAttribute('content', base); }, 50);
+        });
+      })();
+
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('/sw.js')

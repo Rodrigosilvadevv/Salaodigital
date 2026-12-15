@@ -1,26 +1,16 @@
 {
+  "name": "Salão Digital",
   "short_name": "Salão Digital",
-  "name": "Salão Digital - Gestão para Barbeiros",
-  "description": "Sistema de agendamento e gestão para barbearias.",
-  "icons": [
-    {
-      "src": "/icon.png",
-      "type": "image/png",
-      "sizes": "192x192",
-      "purpose": "any"
-    },
-    {
-      "src": "/icon.png",
-      "type": "image/png",
-      "sizes": "512x512",
-      "purpose": "maskable" 
-    }
-  ],
+  "description": "Agende seu horário com os melhores profissionais perto de você.",
   "start_url": "/",
-  "background_color": "#0f172a",
+  "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "scope": "/",
-  "theme_color": "#0f172a",
-  "lang": "pt-BR"
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "lang": "pt-BR",
+  "icons": [
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
 }
