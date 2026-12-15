@@ -4920,11 +4920,11 @@ const buddySvgToImage = async (svgEl) => {
   clone.querySelectorAll('text').forEach(t => t.remove());
   clone.querySelectorAll('[class]').forEach(n => n.removeAttribute('class'));
   const xml = new XMLSerializer().serializeToString(clone);
-  const load = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+  const load = (src) => new Promise((res, rej) => { const im = new window.Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
   try {
     return await load('data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(xml))));
   } catch (_) {
-    const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml' }));
+    const url = window.URL.createObjectURL(new window.Blob([xml], { type: 'image/svg+xml' }));
     try { return await load(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 2000); }
   }
 };
@@ -4959,7 +4959,7 @@ const shareBuddyImage = async (svgEl, name) => {
   const dataUrl = canvas.toDataURL('image/png');
   try {
     const blob = await (await fetch(dataUrl)).blob();
-    const file = new File([blob], 'meu-bonequinho-salao-digital.png', { type: 'image/png' });
+    const file = new window.File([blob], 'meu-bonequinho-salao-digital.png', { type: 'image/png' });
     if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file], text });
       return;

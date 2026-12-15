@@ -4,7 +4,7 @@ import admin from "npm:firebase-admin@12.1.0";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
 };
 
 const AVISO_LIMITE_PADRAO = 5;
@@ -141,6 +141,18 @@ const getBarber = async (supabase: any, barberId: string, password: string) => {
   return data;
 };
 
+const isCronOrAdmin = async (req: Request, supabase: any, admin_user: string, admin_pass: string) => {
+  const h = req.headers.get("x-cron-secret");
+  if (h) {
+    const env = Deno.env.get("CRON_SECRET");
+    if (env && h === env) return true;
+    const { data } = await supabase.from("cron_secrets").select("value").eq("name", "push").maybeSingle();
+    if (data?.value && data.value === h) return true;
+  }
+  const { data: okAdmin } = await supabase.rpc("admin_login", { p_user: admin_user || "", p_pass: admin_pass || "" });
+  return !!okAdmin;
+};
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -161,11 +173,7 @@ serve(async (req) => {
     }
 
     if (mode === "auto_engagement") {
-      const cronOk = !!Deno.env.get("CRON_SECRET") && req.headers.get("x-cron-secret") === Deno.env.get("CRON_SECRET");
-      if (!cronOk) {
-        const { data: okAdmin } = await supabase.rpc("admin_login", { p_user: admin_user || "", p_pass: admin_pass || "" });
-        if (!okAdmin) return json({ error: "Acesso negado." }, 403);
-      }
+      if (!(await isCronOrAdmin(req, supabase, admin_user, admin_pass))) return json({ error: "Acesso negado." }, 403);
       const now = Date.now();
       const iso = (d: number) => new Date(now - d * 86400000).toISOString();
       const role = payload.audience === "clients" ? "client" : "barber";
@@ -216,11 +224,7 @@ serve(async (req) => {
     }
 
     if (mode === "buddy_reminders") {
-      const cronOk = !!Deno.env.get("CRON_SECRET") && req.headers.get("x-cron-secret") === Deno.env.get("CRON_SECRET");
-      if (!cronOk) {
-        const { data: okAdmin } = await supabase.rpc("admin_login", { p_user: admin_user || "", p_pass: admin_pass || "" });
-        if (!okAdmin) return json({ error: "Acesso negado." }, 403);
-      }
+      if (!(await isCronOrAdmin(req, supabase, admin_user, admin_pass))) return json({ error: "Acesso negado." }, 403);
       const now = Date.now();
       const since15 = new Date(now - 13 * 86400000).toISOString();
       const since7 = new Date(now - 7 * 86400000).toISOString();
@@ -239,15 +243,20 @@ serve(async (req) => {
       }
       const targets = list.filter((c: any) => !recent.has(String(c.id)));
       let sent = 0;
-      const msgs = [
+      const msgsM = [
         "Seu bonequinho está precisando de cuidados! ✂️ Agende um horário e deixe ele no estilo.",
         "Socorro! Seu bonequinho tá todo bagunçado 😅 Que tal agendar um corte?",
         "Faz tempo, hein? Seu bonequinho sente falta de um trato. Agende pelo app! ✨",
       ];
+      const msgsF = [
+        "Sua bonequinha está precisando de cuidados! ✂️ Agende um horário e deixe ela no estilo.",
+        "Socorro! Sua bonequinha tá toda bagunçada 😅 Que tal agendar um horário?",
+        "Faz tempo, hein? Sua bonequinha sente falta de um trato. Agende pelo app! ✨",
+      ];
+      let i = 0;
       for (const c of targets) {
-        const female = c.buddy?.gender === "f";
-        const body = female ? msgs[(sent + 1) % 3].replace("Seu bonequinho", "Sua bonequinha").replace("seu bonequinho", "sua bonequinha").replace("todo bagunçado", "toda bagunçada").replace("ele no estilo", "ela no estilo").replace("sente falta", "sente falta") : msgs[sent % 3];
-        sent += await sendFcm(tokensOf([c]), "🧍 Seu personagem precisa de você", body, { tipo: "bonequinho" });
+        const msgs = c.buddy?.gender === "f" ? msgsF : msgsM;
+        sent += await sendFcm(tokensOf([c]), "🧍 Seu personagem precisa de você", msgs[i++ % 3], { tipo: "bonequinho" });
         await supabase.from("profiles").update({ buddy_reminded_at: new Date().toISOString() }).eq("id", c.id);
       }
       return json({ success: true, candidatos: targets.length, sent });
