@@ -3189,7 +3189,7 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
       work_photos: workPhotos,
       available_slots: availableSlots,
       is_visible: visible,
-      bio: (bio || '').slice(0, 15),
+      bio: (bio || '').slice(0, 20),
       phone: phone || user.phone || null,
       auto_confirm_loyal: autoConfirm,
       onboarding_done: true,
@@ -3302,8 +3302,8 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
                 className="w-full bg-white border-2 border-slate-200 rounded-2xl px-4 py-4 font-medium outline-none focus:border-blue-500"/>
             </div>
             <div>
-              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex justify-between mb-1"><span>Frase curta (bio)</span><span>{bio.length}/15</span></label>
-              <input type="text" maxLength={15} value={bio} onChange={e => setBio(e.target.value)} placeholder="Ex: Especialista em fade"
+              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex justify-between mb-1"><span>Frase curta (bio)</span><span>{bio.length}/20</span></label>
+              <input type="text" maxLength={20} value={bio} onChange={e => setBio(e.target.value)} placeholder="Ex: Especialista em fade"
                 className="w-full bg-white border-2 border-slate-200 rounded-2xl px-4 py-4 font-medium outline-none focus:border-blue-500"/>
             </div>
           </div>
@@ -9097,7 +9097,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
   const saveBio = async () => {
     if (isGuestBarber) return;
 
-    const bioFormatada = (tempBio || '').slice(0, 15);
+    const bioFormatada = (tempBio || '').slice(0, 20);
     effectiveOnUpdateProfile({ ...effectiveUser, bio: bioFormatada });
 
     const { error } = await sb
@@ -9896,14 +9896,14 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                 <div>
                   <label className="text-[10px] font-bold text-slate-400 uppercase flex items-center justify-between mb-1">
                     <span className="flex items-center gap-1"><Type size={11} /> Bio (tagline)</span>
-                    <span className={`font-black text-[10px] ${(tempBio || '').length >= 15 ? 'text-red-500' : (tempBio || '').length >= 12 ? 'text-amber-500' : 'text-slate-400'}`}>
-                      {(tempBio || '').length}/15
+                    <span className={`font-black text-[10px] ${(tempBio || '').length >= 20 ? 'text-red-500' : (tempBio || '').length >= 17 ? 'text-amber-500' : 'text-slate-400'}`}>
+                      {(tempBio || '').length}/20
                     </span>
                   </label>
                   <div className="flex gap-2">
                     <input
                       type="text"
-                      maxLength={15}
+                      maxLength={20}
                       value={tempBio || ''}
                       onChange={(e) => setTempBio(e.target.value)}
                       placeholder="Ex: Especialista em..."
