@@ -335,6 +335,59 @@ serve(async (req) => {
       return json({ success: true, sent });
     }
 
+    if (mode === "weekly_summary") {
+      if (!(await isCronOrAdmin(req, supabase, admin_user, admin_pass))) return json({ error: "Acesso negado." }, 403);
+      const hojeMs = Date.now() - BR_OFFSET_MS;
+      const d = (n: number) => new Date(hojeMs - n * 86400000).toISOString().slice(0, 10);
+      const ini = d(6), fim = d(0), iniAnt = d(13);
+      const { data: bars } = await supabase.from("profiles").select("id, name, push_token, ios_push_token")
+        .eq("role", "barber").or("push_token.not.is.null,ios_push_token.not.is.null");
+      const dias = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+      let sent = 0, n = 0;
+      for (const b of bars || []) {
+        const { data: apps } = await supabase.from("appointments").select("date, price, service_name, no_show")
+          .eq("barber_id", b.id).eq("status", "confirmed").gte("date", iniAnt).lte("date", fim);
+        const val = (apps || []).filter((a: any) => !String(a.service_name || "").endsWith(" (continuação)") && !a.no_show);
+        const sem = val.filter((a: any) => a.date >= ini), ant = val.filter((a: any) => a.date < ini);
+        if (!sem.length) continue;
+        const fat = sem.reduce((t: number, a: any) => t + Number(a.price || 0), 0);
+        const fatAnt = ant.reduce((t: number, a: any) => t + Number(a.price || 0), 0);
+        const porDia: Record<number, number> = {};
+        sem.forEach((a: any) => { const w = new Date(a.date + "T12:00:00Z").getUTCDay(); porDia[w] = (porDia[w] || 0) + 1; });
+        const top = Object.entries(porDia).sort((x, y) => y[1] - x[1])[0];
+        let comp = "";
+        if (fatAnt > 0) { const p = Math.round(((fat - fatAnt) / fatAnt) * 100); comp = p >= 0 ? ` (+${p}% que a semana passada)` : ` (${p}% que a semana passada)`; }
+        const body = `${sem.length} ${sem.length === 1 ? "atendimento" : "atendimentos"} e R$ ${fat.toFixed(2).replace(".", ",")}${comp}. Dia mais cheio: ${dias[Number(top[0])]}.`;
+        sent += await sendFcm(tokensOf([b]), "📊 Sua semana no Salão Digital", body, { tipo: "resumo_semana" });
+        n++;
+      }
+      return json({ success: true, barbeiros: n, sent });
+    }
+
+    if (mode === "birthday_reminders") {
+      if (!(await isCronOrAdmin(req, supabase, admin_user, admin_pass))) return json({ error: "Acesso negado." }, 403);
+      const agoraBr = Date.now() - BR_OFFSET_MS;
+      const alvo = new Date(agoraBr + 3 * 86400000).toISOString().slice(5, 10);
+      const ano = new Date(agoraBr).getUTCFullYear();
+      const { data: cls } = await supabase.from("profiles").select("id, name, birthday, birthday_notified_year, push_token, ios_push_token")
+        .eq("role", "client").not("birthday", "is", null);
+      const alvos = (cls || []).filter((c: any) => String(c.birthday).slice(-5) === alvo && c.birthday_notified_year !== ano && (c.push_token || c.ios_push_token));
+      let sent = 0;
+      for (const c of alvos) {
+        const { data: last } = await supabase.from("appointments").select("barber_id").eq("client_id", c.id).eq("status", "confirmed")
+          .order("date", { ascending: false }).limit(1).maybeSingle();
+        let txt = "Agende seu horário pelo app e chegue no estilo no seu dia! 🎉";
+        if (last?.barber_id) {
+          const { data: b } = await supabase.from("profiles").select("name, birthday_discount").eq("id", last.barber_id).maybeSingle();
+          const pct = Number(b?.birthday_discount) || 0;
+          if (b) txt = pct > 0 ? `Agende com ${b.name} e ganhe ${pct}% de desconto exclusivo de aniversário! 🎉` : `Agende com ${b.name} e chegue no estilo no seu dia! 🎉`;
+        }
+        sent += await sendFcm(tokensOf([c]), "🎂 Seu aniversário está chegando!", txt, { tipo: "aniversario" });
+        await supabase.from("profiles").update({ birthday_notified_year: ano }).eq("id", c.id);
+      }
+      return json({ success: true, candidatos: alvos.length, sent });
+    }
+
     if (mode === "chat_message") {
       const { data: msg } = await supabase.from("chat_messages")
         .select("id, barber_id, client_id, sender_role, message, barber_name, client_name, created_at, push_sent_at")
@@ -366,7 +419,20 @@ serve(async (req) => {
       const barber = await getBarber(supabase, payload.barber_id, payload.barber_password);
       if (!barber) return json({ error: "Acesso negado." }, 403);
       const status = await getAvisoStatus(supabase, barber);
-      if (mode === "barber_status") return json(status);
+      if (mode === "barber_status") {
+        const [a0, m0] = await Promise.all([
+          supabase.from("appointments").select("client_id").eq("barber_id", barber.id).not("client_id", "is", null),
+          supabase.from("broadcast_mutes").select("client_id").eq("barber_id", String(barber.id)),
+        ]);
+        const sil0 = new Set((m0.data || []).map((m: any) => String(m.client_id)));
+        const ids0 = [...new Set((a0.data || []).map((a: any) => String(a.client_id)))].filter((id) => !sil0.has(id));
+        let alcance = 0;
+        if (ids0.length) {
+          const { data: pf } = await supabase.from("profiles").select("push_token, ios_push_token").in("id", ids0);
+          alcance = (pf || []).filter((p: any) => p.push_token || p.ios_push_token).length;
+        }
+        return json({ ...status, clientes: ids0.length, alcance });
+      }
 
       const t = String(title || "").trim();
       const b = String(body || "").trim();

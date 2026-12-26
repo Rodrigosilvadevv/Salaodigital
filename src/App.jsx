@@ -240,7 +240,7 @@ const applyNativeViewportLock = () => {
 };
 
 // ─── CHAT DO PROFISSIONAL ───
-const SupportChat = ({ user, isGuest }) => {
+const SupportChat = ({ user, isGuest, role = 'barber' }) => {
   const [msgs, setMsgs] = useState([]);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -265,8 +265,9 @@ const SupportChat = ({ user, isGuest }) => {
     setSending(true);
     const { error } = await supabase.from('support_messages').insert([{
       barber_id: user.id,
-      barber_name: user.name || 'Profissional',
+      barber_name: user.name || (role === 'client' ? 'Cliente' : 'Profissional'),
       barber_phone: user.phone || null,
+      sender_role: role,
       message: text.trim()
     }]);
     setSending(false);
@@ -392,7 +393,7 @@ const AdminSupport = () => {
                     <div className="flex items-start gap-2">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
-                          <p className="font-bold text-white text-sm truncate">{msg.barber_name || 'Profissional'}</p>
+                          <p className="font-bold text-white text-sm truncate">{msg.barber_name || 'Profissional'}{msg.sender_role === 'client' && <span className="ml-1.5 text-[9px] font-black bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded-full align-middle">CLIENTE</span>}</p>
                           {!msg.reply && <span className="w-1.5 h-1.5 bg-blue-400 rounded-full flex-shrink-0"/>}
                         </div>
                         <p className="text-[11px] text-slate-400 line-clamp-2 mt-0.5">{msg.message}</p>
@@ -409,7 +410,7 @@ const AdminSupport = () => {
                 <>
                   <div className="p-4 border-b border-slate-800 flex items-center justify-between">
                     <div>
-                      <p className="font-black text-white text-sm">{selected.barber_name}</p>
+                      <p className="font-black text-white text-sm">{selected.barber_name}{selected.sender_role === 'client' ? ' · Cliente' : ' · Profissional'}</p>
                       <p className="text-[10px] text-slate-400">{new Date(selected.created_at).toLocaleString('pt-BR')}</p>
                     </div>
                     <button onClick={handleDelete} className="px-3 py-1.5 rounded-lg bg-red-900/40 text-red-400 text-[10px] font-black uppercase hover:bg-red-900/70 transition-colors">Excluir</button>
@@ -540,6 +541,7 @@ const BadgeList = ({ barber, small }) => {
 };
 
 const getBarberRating = (barber) => {
+  if (Number(barber?.rating_count) > 0 && barber?.rating_avg != null) return Math.min(5, parseFloat(Number(barber.rating_avg).toFixed(1)));
   const badges=getBadges(barber);
   let score=3.5;
   if (barber.plano_ativo) score+=0.5;
@@ -1093,7 +1095,7 @@ const AdminDashboard = () => {
     try {
       const [pRes, aRes, sRes, prRes, setRes] = await Promise.all([
         supabase.from('profiles').select(ADMIN_PROFILE_COLUMNS),
-        supabase.from('appointments').select('*').order('created_at', { ascending: false }).limit(500),
+        supabase.from('appointments').select('*').order('created_at', { ascending: false }).limit(3000),
         supabase.from('support_messages').select('*').order('created_at', { ascending: false }).limit(200),
         supabase.from('push_requests').select('*').order('created_at', { ascending: false }).limit(200),
         supabase.from('admin_settings').select('key,value'),
@@ -1348,6 +1350,14 @@ const AdminDashboard = () => {
   const filteredApps=allAppointments.filter(a=>(admStatus==='all'||a.status===admStatus)&&(!q||[a.client_name,a.service_name,a.phone,nameOf(a.barber_id)].some(v=>String(v||'').toLowerCase().includes(q))));
   const filteredClients=clients.filter(c=>!q||[c.name,c.phone,c.email].some(v=>String(v||'').toLowerCase().includes(q)));
   const chatPairs=Object.values(chatMsgs.reduce((m,c)=>{ const k=c.barber_id+'|'+c.client_id; if(!m[k]) m[k]={key:k,barber_id:c.barber_id,client_id:c.client_id,barber:c.barber_name||nameOf(c.barber_id)||'Profissional',client:c.client_name||nameOf(c.client_id)||'Cliente',msgs:[]}; m[k].msgs.push(c); return m; },{})).map(p=>({...p,msgs:p.msgs.sort((a,b)=>a.created_at.localeCompare(b.created_at))})).sort((a,b)=>b.msgs[b.msgs.length-1].created_at.localeCompare(a.msgs[a.msgs.length-1].created_at));
+  const deleteApps=async(ids)=>{
+    if(!ids.length) return;
+    if(!window.confirm(ids.length===1?'Excluir este agendamento de vez? Não dá para desfazer.':`Excluir ${ids.length} agendamentos de vez? Não dá para desfazer.`)) return;
+    const cred=JSON.parse(sessionStorage.getItem('sd_admin_cred')||'null');
+    const {error}=await supabase.rpc('admin_delete_appointments',{p_user:cred?.u||'',p_pass:cred?.p||'',p_ids:ids});
+    if(error){ alert('Erro ao excluir: '+error.message); return; }
+    const del=new Set(ids); setAllAppointments(prev=>prev.filter(a=>!del.has(a.id)));
+  };
   const setAppStatus=async(id,status)=>{ const {error}=await supabase.from('appointments').update({status}).eq('id',id); if(error) alert('Erro: '+error.message); else setAllAppointments(prev=>prev.map(a=>a.id===id?{...a,status}:a)); };
   const statusLabel={pending:'Pendente',confirmed:'Confirmado',rejected:'Recusado',cancelled:'Cancelado',completed:'Concluído'};
   const searchBox=(ph)=>(<input value={admSearch} onChange={e=>setAdmSearch(e.target.value)} placeholder={ph} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-white outline-none focus:border-blue-500"/>);
@@ -1724,13 +1734,14 @@ const AdminDashboard = () => {
           <div className="space-y-4">
             <h2 className="text-lg font-black text-white flex items-center gap-2"><CalendarDays size={20} className="text-blue-400"/> Todos os Agendamentos ({filteredApps.length})</h2>
             {searchBox('Buscar cliente, serviço, telefone ou profissional...')}
+            {q&&filteredApps.length>0&&<button onClick={()=>deleteApps(filteredApps.map(a=>a.id))} className="w-full py-2.5 bg-red-700/30 border border-red-800 text-red-300 rounded-xl text-xs font-black flex items-center justify-center gap-2"><Trash2 size={14}/> Excluir os {filteredApps.length} desta busca</button>}
             <div className="flex gap-2 overflow-x-auto">
               {['all','pending','confirmed','rejected','cancelled'].map(st=>(
                 <button key={st} onClick={()=>setAdmStatus(st)} className={`flex-shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-bold ${admStatus===st?'bg-blue-600 text-white':'bg-slate-800 text-slate-400'}`}>{st==='all'?'Todos':statusLabel[st]}</button>
               ))}
             </div>
             {filteredApps.length===0?<p className="text-slate-400 text-sm text-center py-8">Nenhum agendamento.</p>:
-            <div className="space-y-2">{filteredApps.slice(0,300).map(a=>(
+            <div className="space-y-2">{filteredApps.slice(0,1000).map(a=>(
               <div key={a.id} className="bg-slate-900 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center gap-3">
                 <div className="flex-1 min-w-[180px]">
                   <p className="text-sm font-bold text-white">{a.client_name||'Cliente'} <span className="text-slate-500 font-normal">· {a.phone||'—'}</span></p>
@@ -1741,6 +1752,7 @@ const AdminDashboard = () => {
                 <div className="flex gap-1">
                   {a.status!=='confirmed'&&<button onClick={()=>setAppStatus(a.id,'confirmed')} className="p-2 bg-green-700/40 text-green-300 rounded-lg"><Check size={14}/></button>}
                   {a.status!=='rejected'&&<button onClick={()=>setAppStatus(a.id,'rejected')} className="p-2 bg-red-700/40 text-red-300 rounded-lg"><X size={14}/></button>}
+                  <button onClick={()=>deleteApps([a.id])} title="Excluir" className="p-2 bg-slate-800 text-slate-300 rounded-lg"><Trash2 size={14}/></button>
                 </div>
               </div>
             ))}</div>}
@@ -3304,38 +3316,7 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
               <h2 className="text-2xl font-black text-slate-900 mb-1">Quais serviços você oferece?</h2>
               <p className="text-sm text-slate-500">Selecione os serviços e ajuste o seu preço em cada um.</p>
             </div>
-            {MASTER_SERVICES.map(s => {
-              const isActive = selectedServices.some(sv => sv.id === s.id);
-              return (
-                <button key={s.id} onClick={() => toggleService(s.id, s.defaultPrice)}
-                  className={`w-full flex items-center justify-between p-4 rounded-2xl border-2 transition-all active:scale-95 text-left ${isActive ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-100 bg-white text-slate-700 hover:border-slate-300'}`}>
-                  <div className="flex items-center gap-3">
-                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${isActive ? 'bg-white/20' : 'bg-slate-100'}`}>
-                      {React.cloneElement(s.icon, { size: 16 })}
-                    </div>
-                    <div>
-                      <p className="font-bold text-sm">{s.name}</p>
-                      <p className={`text-[10px] ${isActive ? 'text-slate-300' : 'text-slate-400'}`}>R$ {s.defaultPrice} · {s.duration}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {isActive && (
-                      <span onClick={e => e.stopPropagation()} className="flex items-center bg-white/15 rounded-xl px-2">
-                        <span className="text-[11px] font-bold">R$</span>
-                        <input type="number" inputMode="decimal" value={selectedServices.find(sv => sv.id === s.id)?.price ?? ''}
-                          onChange={e => setServicePrice(s.id, e.target.value)}
-                          className="w-16 bg-transparent text-white font-black outline-none px-1 py-1"/>
-                      </span>
-                    )}
-                    <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${isActive ? 'bg-green-400 border-green-400' : 'border-slate-300'}`}>
-                      {isActive && <Check size={12} className="text-white"/>}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-
-            <div className="mt-2 pt-5 border-t-2 border-dashed border-slate-200">
+            <div className="pb-5 mb-1 border-b-2 border-dashed border-slate-200">
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
@@ -3385,6 +3366,37 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
                 </div>
               )}
             </div>
+            {MASTER_SERVICES.map(s => {
+              const isActive = selectedServices.some(sv => sv.id === s.id);
+              return (
+                <button key={s.id} onClick={() => toggleService(s.id, s.defaultPrice)}
+                  className={`w-full flex items-center justify-between p-4 rounded-2xl border-2 transition-all active:scale-95 text-left ${isActive ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-100 bg-white text-slate-700 hover:border-slate-300'}`}>
+                  <div className="flex items-center gap-3">
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${isActive ? 'bg-white/20' : 'bg-slate-100'}`}>
+                      {React.cloneElement(s.icon, { size: 16 })}
+                    </div>
+                    <div>
+                      <p className="font-bold text-sm">{s.name}</p>
+                      <p className={`text-[10px] ${isActive ? 'text-slate-300' : 'text-slate-400'}`}>R$ {s.defaultPrice} · {s.duration}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isActive && (
+                      <span onClick={e => e.stopPropagation()} className="flex items-center bg-white/15 rounded-xl px-2">
+                        <span className="text-[11px] font-bold">R$</span>
+                        <input type="number" inputMode="decimal" value={selectedServices.find(sv => sv.id === s.id)?.price ?? ''}
+                          onChange={e => setServicePrice(s.id, e.target.value)}
+                          className="w-16 bg-transparent text-white font-black outline-none px-1 py-1"/>
+                      </span>
+                    )}
+                    <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${isActive ? 'bg-green-400 border-green-400' : 'border-slate-300'}`}>
+                      {isActive && <Check size={12} className="text-white"/>}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+
           </div>
         )}
 
@@ -4393,6 +4405,8 @@ const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
           </div>
         )}
 
+        <PublicReviews barberId={barber.id}/>
+
         {/* ══ TRABALHOS ══ */}
         {workPhotos.length>0&&(
           <div className="mt-8">
@@ -5309,7 +5323,298 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
   );
 };
 
-const WaitlistJoin = ({ barber, user, defaultDate }) => {
+const ReviewStars = ({ value, onChange, size = 28 }) => (
+  <div className="flex gap-1">
+    {[1, 2, 3, 4, 5].map(n => (
+      <button key={n} type="button" onClick={() => onChange && onChange(n)}
+        className="active:scale-90 transition-all" style={{ fontSize: size, lineHeight: 1, color: n <= value ? '#f59e0b' : '#cbd5e1' }}>★</button>
+    ))}
+  </div>
+);
+
+const ReviewBox = ({ app, user, barberName, onDone }) => {
+  const [stars, setStars] = useState(0);
+  const [comment, setComment] = useState('');
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    if (!stars) { alert('Escolha de 1 a 5 estrelas.'); return; }
+    setBusy(true);
+    const { error } = await supabase.from('reviews').insert({
+      appointment_id: app.id, barber_id: app.barber_id, client_id: user.id,
+      client_name: (user.name || 'Cliente').split(' ')[0], stars, comment: comment.trim().slice(0, 200) || null,
+    });
+    setBusy(false);
+    if (error && !String(error.message || '').includes('duplicate')) { alert('Não foi possível enviar agora. Tente de novo.'); return; }
+    onDone && onDone(app.id, stars);
+  };
+  return (
+    <div className="mt-3 bg-amber-50 border border-amber-100 rounded-2xl p-3">
+      <p className="text-[11px] font-black text-amber-800 mb-2">Como foi com {barberName || 'o profissional'}?</p>
+      <ReviewStars value={stars} onChange={setStars}/>
+      <textarea value={comment} onChange={e => setComment(e.target.value)} maxLength={200} rows={2} placeholder="Conte como foi (opcional)"
+        className="w-full mt-2 px-3 py-2 rounded-xl border border-amber-200 bg-white text-sm text-slate-900 outline-none resize-none"/>
+      <button onClick={send} disabled={busy || !stars}
+        className="w-full mt-2 py-2.5 bg-amber-500 text-white rounded-xl text-xs font-black active:scale-95 transition-all disabled:opacity-50">{busy ? 'Enviando...' : 'Enviar avaliação'}</button>
+    </div>
+  );
+};
+
+const PublicReviews = ({ barberId }) => {
+  const [list, setList] = useState(null);
+  useEffect(() => {
+    if (!barberId) return;
+    supabase.from('reviews').select('id, client_name, stars, comment, created_at').eq('barber_id', barberId)
+      .order('created_at', { ascending: false }).limit(20).then(({ data }) => setList(data || []));
+  }, [barberId]);
+  if (!list || !list.length) return null;
+  const avg = list.reduce((a, r) => a + r.stars, 0) / list.length;
+  const withText = list.filter(r => r.comment).slice(0, 5);
+  return (
+    <div className="mt-8">
+      <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3 px-1">⭐ Avaliações dos clientes</p>
+      <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-4">
+        <div className="flex items-center gap-3 mb-1">
+          <p className="text-3xl font-black text-slate-900">{avg.toFixed(1)}</p>
+          <div>
+            <ReviewStars value={Math.round(avg)} size={16}/>
+            <p className="text-[10px] font-bold text-slate-400 mt-0.5">{list.length} {list.length === 1 ? 'avaliação' : 'avaliações'}{list.length === 20 ? ' recentes' : ''}</p>
+          </div>
+        </div>
+        {withText.map(r => (
+          <div key={r.id} className="mt-3 pt-3 border-t border-slate-100">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-black text-slate-800">{r.client_name || 'Cliente'}</p>
+              <span className="text-[11px] text-amber-500 font-black">{'★'.repeat(r.stars)}</span>
+            </div>
+            <p className="text-xs text-slate-600 mt-1">{r.comment}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const clientKeyOf = (a) => a.client_id ? `id:${a.client_id}` : ((a.phone || '').replace(/\D/g, '') ? `ph:${(a.phone || '').replace(/\D/g, '')}` : `nm:${(a.client_name || a.client || '').trim().toLowerCase()}`);
+
+const isBirthdayNear = (birthday, dateStr, before = 3, after = 7) => {
+  if (!birthday || !dateStr) return false;
+  const md = String(birthday).slice(-5);
+  const [y] = dateStr.split('-').map(Number);
+  const d = new Date(`${dateStr}T12:00:00`);
+  for (const yy of [y - 1, y, y + 1]) {
+    const b = new Date(`${yy}-${md}T12:00:00`);
+    if (isNaN(b)) continue;
+    const diff = Math.round((d - b) / 86400000);
+    if (diff >= -before && diff <= after) return true;
+  }
+  return false;
+};
+
+const useClientAvatars = (ids) => {
+  const [map, setMap] = useState({});
+  const key = [...new Set((ids || []).filter(Boolean).map(String))].sort().join(',');
+  useEffect(() => {
+    if (!key) return;
+    supabase.from('profiles').select('id, avatar_url, birthday').in('id', key.split(',')).then(({ data }) => {
+      const m = {}; (data || []).forEach(p => { m[String(p.id)] = p; }); setMap(m);
+    });
+  }, [key]);
+  return map;
+};
+
+const ClientFace = ({ name, url, size = 40 }) => (
+  url
+    ? <img src={url} alt="" className="rounded-full object-cover flex-shrink-0 border-2 border-white shadow-sm" style={{ width: size, height: size }}/>
+    : <div className="rounded-full bg-gradient-to-br from-blue-100 to-blue-200 flex items-center justify-center flex-shrink-0 font-black text-blue-700" style={{ width: size, height: size, fontSize: size * 0.38 }}>
+        {(name || '?').trim().charAt(0).toUpperCase()}
+      </div>
+);
+
+const AgendaTimeline = ({ items, nowDateStr, nowTimeStr, avatars, noShowCounts, noShowLocal, onRemind, onCancel, onNoShow, dk, isDark }) => {
+  const [open, setOpen] = useState(false);
+  const fmtDay = (d) => {
+    if (d === nowDateStr) return 'Hoje';
+    const t = new Date(`${nowDateStr}T12:00:00`); t.setDate(t.getDate() + 1);
+    if (d === localISO(t)) return 'Amanhã';
+    return new Date(`${d}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' });
+  };
+  const valid = items.filter(a => a.date && a.time);
+  const future = valid.filter(a => a.date > nowDateStr || (a.date === nowDateStr && a.time > nowTimeStr));
+  const todayPast = valid.filter(a => a.date === nowDateStr && a.time <= nowTimeStr);
+  const first5 = future.slice(0, 5);
+  const shown = open ? [...todayPast, ...future] : first5;
+  const extra = future.length - first5.length + todayPast.length;
+  const groups = [];
+  shown.forEach(a => {
+    const g = groups[groups.length - 1];
+    if (g && g.date === a.date) g.items.push(a); else groups.push({ date: a.date, items: [a] });
+  });
+
+  return (
+    <section>
+      <div className="flex items-center gap-2 mb-3">
+        <h3 className="font-black text-slate-900 text-base" style={dk}>Próximos atendimentos</h3>
+        <span className="ml-auto bg-blue-100 text-blue-700 text-[10px] font-black px-2 py-0.5 rounded-full">{future.length}</span>
+      </div>
+      {!shown.length ? (
+        <div className="py-8 text-center bg-white border border-slate-100 rounded-2xl">
+          <p className="text-3xl mb-1">🗓️</p>
+          <p className="text-slate-500 text-sm font-bold">Nenhum atendimento marcado.</p>
+          <p className="text-slate-400 text-[11px]">Mande seu link para os clientes agendarem.</p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {groups.map(g => (
+            <div key={g.date}>
+              <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2 px-1">{fmtDay(g.date)}</p>
+              <div className="bg-white rounded-2xl border border-slate-100 shadow-sm divide-y divide-slate-100 overflow-hidden">
+                {g.items.map((app, idx) => {
+                  const nome = app.client_name || app.client || 'Cliente';
+                  const past = app.date === nowDateStr && app.time <= nowTimeStr;
+                  const [h, m] = app.time.split(':').map(Number);
+                  const nowMin = Number(nowTimeStr.slice(0, 2)) * 60 + Number(nowTimeStr.slice(3, 5));
+                  const soon = app.date === nowDateStr && !past && (h * 60 + m) - nowMin <= 120;
+                  const av = app.client_id ? avatars[String(app.client_id)] : null;
+                  const faltas = noShowCounts[clientKeyOf(app)] || 0;
+                  const marcadoFalta = app.no_show || noShowLocal.has(app.id);
+                  const aniver = av?.birthday && isBirthdayNear(av.birthday, app.date);
+                  return (
+                    <div key={app.id || idx} className={`flex items-center gap-3 p-3 ${past ? 'opacity-60' : ''}`}>
+                      <div className={`w-14 text-center flex-shrink-0 rounded-xl py-1.5 ${soon ? 'bg-orange-100' : 'bg-slate-50'}`}>
+                        <p className={`text-base font-black leading-none ${soon ? 'text-orange-600' : 'text-slate-900'}`} style={soon ? undefined : dk}>{app.time.slice(0, 5)}</p>
+                        {soon && <p className="text-[8px] font-black text-orange-500 uppercase mt-0.5">em breve</p>}
+                      </div>
+                      <ClientFace name={nome} url={av?.avatar_url} size={38}/>
+                      <div className="flex-1 min-w-0">
+                        <p className="font-black text-slate-900 text-sm truncate" style={dk}>{nome}</p>
+                        <p className="text-[10px] text-slate-400 font-bold truncate">{app.service_name || app.service || 'Serviço'}{Number(app.price) > 0 ? ` · R$ ${Number(app.price).toFixed(0)}` : ''}</p>
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {app.isManual && <span className="text-[8px] font-black bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full">MANUAL</span>}
+                          {app.client_response === 'confirmado' && <span className="text-[8px] font-black bg-green-100 text-green-700 px-1.5 py-0.5 rounded-full">✅ CONFIRMOU</span>}
+                          {faltas > 0 && <span className="text-[8px] font-black bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full">{faltas} {faltas === 1 ? 'FALTA' : 'FALTAS'}</span>}
+                          {aniver && <span className="text-[8px] font-black bg-pink-100 text-pink-600 px-1.5 py-0.5 rounded-full">🎂 ANIVERSÁRIO</span>}
+                          {Number(app.birthday_pct) > 0 && <span className="text-[8px] font-black bg-pink-100 text-pink-600 px-1.5 py-0.5 rounded-full">−{app.birthday_pct}% ANIVERSÁRIO</span>}
+                        </div>
+                      </div>
+                      {past ? (
+                        !app.isManual && (marcadoFalta
+                          ? <span className="text-[9px] font-black text-red-500 flex-shrink-0">Não veio</span>
+                          : <button onClick={() => onNoShow(app)} className="flex-shrink-0 px-2.5 py-2 rounded-xl bg-slate-100 text-slate-600 text-[9px] font-black active:scale-95">Não veio</button>)
+                      ) : (
+                        <div className="flex gap-1.5 flex-shrink-0">
+                          <button onClick={() => onRemind(app)} title="Lembrar no WhatsApp" className="w-9 h-9 rounded-xl bg-green-50 text-green-600 flex items-center justify-center active:scale-90"><Phone size={15}/></button>
+                          <button onClick={() => onCancel(app)} title="Cancelar horário" className="w-9 h-9 rounded-xl bg-red-50 text-red-500 flex items-center justify-center active:scale-90"><X size={15}/></button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {extra > 0 && (
+        <button onClick={() => setOpen(!open)} className="w-full mt-3 py-3 rounded-2xl bg-blue-50 text-blue-700 text-xs font-black flex items-center justify-center gap-1.5 active:scale-[0.98]">
+          {open ? <><ChevronUp size={14}/> Mostrar só os próximos 5</> : <><ChevronDown size={14}/> Ver o resto ({extra})</>}
+        </button>
+      )}
+      <p className="text-[9px] text-slate-400 mt-2 text-center font-bold">📞 lembra pelo WhatsApp · ✕ cancela e avisa o cliente · "Não veio" marca falta</p>
+    </section>
+  );
+};
+
+const FreeSlotsBanner = ({ me, isGuest, nowDateStr, nowTimeStr }) => {
+  const [state, setState] = useState('idle');
+  const [msg, setMsg] = useState('');
+  const livres = ((me?.available_slots || {})[nowDateStr] || []).filter(t => t > nowTimeStr).sort();
+  if (isGuest || !livres.length || !me?.is_visible) return null;
+  const lista = livres.slice(0, 4).join(', ') + (livres.length > 4 ? '…' : '');
+  const enviar = async () => {
+    if (!window.confirm(`Avisar seus clientes que você tem ${livres.length} ${livres.length === 1 ? 'horário livre' : 'horários livres'} hoje?\n\nIsso usa 1 dos seus avisos da semana.`)) return;
+    setState('sending');
+    try {
+      const { data, error } = await supabase.functions.invoke('send-push', { body: {
+        mode: 'barber_broadcast', barber_id: me.id, barber_password: me.password || '',
+        title: 'Horário livre hoje! ✂️',
+        body: `Tenho ${livres.length === 1 ? 'um horário' : 'horários'} hoje: ${lista}. Agende pelo app antes que acabe!`.slice(0, 140),
+      } });
+      let j = data || {};
+      if (error) { try { j = (await error.context?.json?.()) || {}; } catch (_) {} }
+      if (error || j.error) throw new Error(j.error || error?.message);
+      setState('done'); setMsg(`Aviso enviado! Chegou em ${Number(j.sent) || 0} ${Number(j.sent) === 1 ? 'celular' : 'celulares'}.`);
+    } catch (e) { setState('idle'); alert('Não foi possível avisar: ' + e.message); }
+  };
+  return (
+    <div className="bg-gradient-to-br from-emerald-500 to-teal-600 rounded-2xl p-4 shadow-lg text-white">
+      <p className="font-black text-sm">🟢 Tem horário livre hoje?</p>
+      <p className="text-[11px] font-bold text-white/90 mt-0.5">Você ainda tem {livres.length} {livres.length === 1 ? 'vaga' : 'vagas'}: {lista}</p>
+      {state === 'done'
+        ? <p className="mt-3 text-xs font-black bg-white/20 rounded-xl px-3 py-2">✓ {msg}</p>
+        : <button onClick={enviar} disabled={state === 'sending'} className="mt-3 w-full py-2.5 bg-white text-emerald-700 rounded-xl text-xs font-black active:scale-95 disabled:opacity-60">
+            {state === 'sending' ? 'Enviando…' : '📣 Avisar meus clientes agora'}
+          </button>}
+    </div>
+  );
+};
+
+const ClientProfileView = ({ user, onPatchUser, onBack }) => {
+  const [avatar, setAvatar] = useState(user?.avatar_url || '');
+  const [birthday, setBirthday] = useState(user?.birthday || '');
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const upload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    try {
+      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase();
+      const fileName = `cliente-${user.id}-${Date.now()}.${ext}`;
+      const { error } = await supabase.storage.from('barber-photos').upload(fileName, await file.arrayBuffer(), { contentType: file.type || 'image/jpeg' });
+      if (error) throw error;
+      setAvatar(supabase.storage.from('barber-photos').getPublicUrl(fileName).data.publicUrl);
+    } catch (err) { alert('Erro ao enviar foto: ' + (err?.message || 'tente de novo.')); }
+    setBusy(false);
+  };
+  const save = async () => {
+    setBusy(true);
+    const patch = { avatar_url: avatar || null, birthday: birthday || null };
+    const { error } = await supabase.from('profiles').update(patch).eq('id', user.id);
+    setBusy(false);
+    if (error) { alert('Não foi possível salvar: ' + error.message); return; }
+    onPatchUser && onPatchUser(patch);
+    setSaved(true); setTimeout(() => setSaved(false), 2500);
+  };
+  return (
+    <div className="space-y-4">
+      <button onClick={onBack} className="text-slate-500 font-bold text-sm flex items-center gap-1"><ArrowLeft size={16}/> Voltar</button>
+      <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6 text-center">
+        <div className="relative w-24 h-24 mx-auto">
+          <ClientFace name={user?.name} url={avatar} size={96}/>
+          <label className="absolute -bottom-1 -right-1 w-9 h-9 bg-blue-600 text-white rounded-full flex items-center justify-center shadow-lg cursor-pointer active:scale-90">
+            {busy ? <Loader2 size={16} className="animate-spin"/> : <Camera size={16}/>}
+            <input type="file" accept="image/*" className="hidden" onChange={upload}/>
+          </label>
+        </div>
+        <p className="font-black text-slate-900 text-lg mt-3">{user?.name}</p>
+        <p className="text-[11px] text-slate-400 font-bold">Foto opcional: ajuda o profissional a te reconhecer</p>
+        {avatar && <button onClick={() => setAvatar('')} className="text-[10px] font-black text-red-500 mt-1">Remover foto</button>}
+      </div>
+      <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-5">
+        <p className="text-sm font-black text-slate-900">🎂 Seu aniversário</p>
+        <p className="text-[11px] text-slate-500 font-bold mb-3">Avisamos uns dias antes e você pode ganhar desconto com seu profissional.</p>
+        <input type="date" value={birthday} onChange={e => setBirthday(e.target.value)}
+          className="w-full px-3 py-3 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-900"/>
+      </div>
+      <button onClick={save} disabled={busy} className="w-full py-4 bg-blue-600 text-white rounded-2xl font-black text-sm active:scale-95 disabled:opacity-60">
+        {saved ? '✓ Salvo!' : busy ? 'Salvando…' : 'Salvar'}
+      </button>
+    </div>
+  );
+};
+
+const WaitlistJoin = (
+{ barber, user, defaultDate }) => {
   const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const [date, setDate] = useState(defaultDate || todayIso());
   const [busy, setBusy] = useState(false);
@@ -5347,7 +5652,7 @@ const WaitlistJoin = ({ barber, user, defaultDate }) => {
   );
 };
 
-const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onUpdateStatus, MASTER_SERVICES: MS, isDark, onToggleDark }) => {
+const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onUpdateStatus, MASTER_SERVICES: MS, isDark, onToggleDark, onPatchUser }) => {
   const emptyBooking = { service: null, barber: null, price: null, date: null, time: null };
   const [view, setView] = useState('home'); // home | search | wallet | history | booking | success | profile | chats
   const [chatWith, setChatWith] = useState(null);
@@ -5360,6 +5665,15 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
   const [profileBack, setProfileBack] = useState('home');
   const [subs, setSubs] = useState([]);                       // assinaturas do cliente
   const [presence, setPresence] = useState({});
+  const [reviewed, setReviewed] = useState({});
+  const [reviewOpen, setReviewOpen] = useState(null);
+  useEffect(() => {
+    if (!user?.id || user?.isGuest) return;
+    supabase.from('reviews').select('appointment_id, stars').eq('client_id', user.id).then(({ data }) => {
+      const m = {}; (data || []).forEach(r => { m[r.appointment_id] = r.stars; }); setReviewed(m);
+    });
+  }, [user?.id]);
+  const markReviewed = (id, stars) => { setReviewed(r => ({ ...r, [id]: stars })); setReviewOpen(null); };
   const [rescheduleInfo, setRescheduleInfo] = useState(null); // { ids, date, time } do horário que está sendo trocado
 
   // Texto branco no modo noite (nomes e títulos que ficavam escuros em cima do fundo escuro)
@@ -5568,7 +5882,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
       if (!bookingData.date || !bookingData.time) { alert("Por favor, selecione o dia e o horário antes de confirmar."); return; }
       const coinsHere = coinsByPro.find(p => String(p.id) === String(bookingData.barber?.id))?.coins || 0;
       const pay = useCoinsApp ? coinDiscountFor(coinsHere, bookingData.barber?.coin_value, bookingData.price) : { coinsUsed: 0, discount: 0 };
-      const payload = { date: bookingData.date, time: bookingData.time, barber_id: bookingData.barber?.id, client_id: user?.id, client_name: user?.name || "Cliente", phone: user?.phone || "Sem telefone", service_name: bookingData.service?.name || "Serviço", price: Number(bookingData.price) || 0, status: 'pending', payment_method: 'local', coins_used: pay.coinsUsed, coin_discount: pay.discount };
+      const payload = { date: bookingData.date, time: bookingData.time, barber_id: bookingData.barber?.id, client_id: user?.id, client_name: user?.name || "Cliente", phone: user?.phone || "Sem telefone", service_name: bookingData.service?.name || "Serviço", price: Number(bookingData.price) || 0, status: 'pending', payment_method: 'local', coins_used: pay.coinsUsed, coin_discount: pay.discount, birthday_pct: (user?.birthday && isBirthdayNear(user.birthday, bookingData.date) ? Number(bookingData.barber?.birthday_discount ?? 10) || 0 : 0) };
       if (!payload.barber_id) { alert("Erro: profissional não encontrado."); return; }
       if (payload.status === 'pending') payload.status = await getAutoStatus(bookingData.barber, user?.id, user?.phone);
       const { error } = await supabase.from('appointments').insert([payload]);
@@ -5669,6 +5983,9 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
         <div className="flex items-center gap-2.5">
           <button onClick={() => setView('search')} title="Buscar profissional"
             className="w-[34px] h-[34px] rounded-full bg-slate-100 flex items-center justify-center text-slate-600 active:scale-90 transition-all"><Search size={16} /></button>
+          {!user?.isGuest && <button onClick={() => setView('meuperfil')} title="Meu perfil" className="active:scale-90 transition-all"><ClientFace name={user?.name} url={user?.avatar_url} size={34}/></button>}
+          {!user?.isGuest && <button onClick={() => setView('suporte')} title="Suporte"
+            className="w-[34px] h-[34px] rounded-full bg-slate-100 flex items-center justify-center text-slate-600 active:scale-90 transition-all"><Headphones size={16} /></button>}
           <button onClick={() => setView('avisos')} title="Avisos dos profissionais"
             className="w-[34px] h-[34px] rounded-full bg-slate-100 flex items-center justify-center text-slate-600 active:scale-90 transition-all"><Bell size={16} /></button>
           <DarkModeToggle isDark={isDark} onToggle={onToggleDark} />
@@ -5756,6 +6073,25 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                       </div>
                     );
                   })()}
+                </section>
+              );
+            })()}
+
+            {!user?.isGuest && (() => {
+              const toRate = myApps.filter(a => a.status === 'confirmed' && a.date && a.time && !reviewed[a.id]
+                && new Date(`${a.date}T${a.time}`).getTime() + 30 * 60000 < Date.now()
+                && new Date(`${a.date}T${a.time}`).getTime() > Date.now() - 14 * 86400000)
+                .sort((a, b) => new Date(`${b.date}T${b.time}`) - new Date(`${a.date}T${a.time}`))[0];
+              if (!toRate) return null;
+              const pro = (barbers || []).find(b => String(b.id) === String(toRate.barber_id));
+              return (
+                <section>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 px-1">Avalie seu último atendimento</p>
+                  <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4">
+                    <p className="font-black text-slate-900 text-sm" style={dk}>{toRate.service_name}</p>
+                    <p className="text-[11px] text-blue-600 font-bold">com {pro?.name || 'Profissional'} · {dateLabel(toRate.date)}</p>
+                    <ReviewBox app={toRate} user={user} barberName={pro?.name} onDone={markReviewed}/>
+                  </div>
                 </section>
               );
             })()}
@@ -6004,6 +6340,8 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                       ? { l: 'Cancelado', c: 'bg-slate-200 text-slate-500', b: 'border-l-slate-300' }
                       : { l: 'Pendente', c: 'bg-orange-100 text-orange-600', b: 'border-l-orange-400' };
                   const canReschedule = app.status === 'pending' || app.status === 'confirmed';
+                  const isPastDone = app.status === 'confirmed' && app.date && app.time && new Date(`${app.date}T${app.time}`).getTime() + 30 * 60000 < Date.now();
+                  const myStars = reviewed[app.id];
                   return (
                     <div key={app.id} className={`bg-white p-4 rounded-2xl border border-slate-100 border-l-4 ${st.b} shadow-sm`}>
                       <div className="flex justify-between items-start gap-2 mb-3">
@@ -6023,16 +6361,31 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                           <button onClick={() => setChatWith(professional)}
                             className="flex-1 py-2.5 bg-green-50 text-green-600 rounded-xl text-[10px] font-black uppercase tracking-tight flex items-center justify-center gap-1 active:scale-95 transition-all"><MessageCircle size={12}/> Conversar</button>
                         )}
-                        {canReschedule && (
+                        {isPastDone && !user?.isGuest && !myStars && (
+                          <button onClick={() => setReviewOpen(reviewOpen === app.id ? null : app.id)}
+                            className="flex-1 py-2.5 bg-amber-50 text-amber-600 rounded-xl text-[10px] font-black uppercase tracking-tight flex items-center justify-center gap-1 active:scale-95 transition-all"><Star size={12}/> Avaliar</button>
+                        )}
+                        {canReschedule && !isPastDone && (
                           <button onClick={() => startReschedule(app, professional)}
                             className="flex-1 py-2.5 bg-blue-50 text-blue-600 rounded-xl text-[10px] font-black uppercase tracking-tight flex items-center justify-center gap-1 active:scale-95 transition-all"><CalendarDays size={12} /> Reagendar</button>
                         )}
                       </div>
+                      {myStars ? <p className="mt-2 text-[11px] font-black text-amber-500">{'★'.repeat(myStars)} <span className="text-slate-400">Você avaliou</span></p> : null}
+                      {reviewOpen === app.id && !myStars && <ReviewBox app={app} user={user} barberName={professional?.name} onDone={markReviewed}/>}
                     </div>
                   );
                 })}
               </div>
             )}
+          </div>
+        )}
+
+        {view === 'meuperfil' && <ClientProfileView user={user} onPatchUser={onPatchUser} onBack={() => setView('home')}/>}
+
+        {view === 'suporte' && (
+          <div className="space-y-4">
+            <button onClick={() => setView('home')} className="text-slate-500 font-bold text-sm flex items-center gap-1"><ArrowLeft size={16}/> Voltar</button>
+            <SupportChat user={user} isGuest={!!user?.isGuest} role="client"/>
           </div>
         )}
 
@@ -6219,6 +6572,9 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                         <span className="font-bold text-sm" style={{ color: '#0f172a' }}>{bookingData.service?.name}</span>
                         <span className="font-black text-green-600">R$ {bookingData.price}</span>
                       </div>
+                      {user?.birthday && isBirthdayNear(user.birthday, bookingData.date) && Number(bookingData.barber?.birthday_discount ?? 10) > 0 && (
+                        <p className="mt-2 text-[11px] font-black text-pink-600 bg-pink-50 border border-pink-100 rounded-xl px-3 py-2">🎂 Feliz aniversário! Você ganha {Number(bookingData.barber?.birthday_discount ?? 10)}% de desconto, aplicado na hora de pagar.</p>
+                      )}
                       <p className="text-xs text-slate-500 mt-1">Com {bookingData.barber?.name} · {dateLabel(bookingData.date)} às {bookingData.time}</p>
                       <p className="text-[10px] text-amber-700 font-bold mt-2">🪙 Você ganha 1 moeda quando o corte for confirmado</p>
                     </div>
@@ -7264,6 +7620,8 @@ const PendingRequestCard = ({ app, pendingAll, allAppointmentsFull, effectiveUse
       <div className="flex justify-between items-start mb-3">
         <div className="min-w-0">
           <p className="font-black text-slate-900 leading-none mb-1" style={dk}>{nome}</p>
+          {(() => { const k = clientKeyOf(app); const f = (allAppointmentsFull || []).filter(x => x.no_show && clientKeyOf(x) === k).length; return f > 0 ? <span className="inline-block text-[9px] font-black bg-red-100 text-red-600 px-2 py-0.5 rounded-full mb-1">⚠️ {f} {f === 1 ? 'falta' : 'faltas'} sem avisar</span> : null; })()}
+          {Number(app.birthday_pct) > 0 && <span className="inline-block text-[9px] font-black bg-pink-100 text-pink-600 px-2 py-0.5 rounded-full mb-1 ml-1">🎂 Aniversário: −{app.birthday_pct}%</span>}
           <p className="text-[10px] text-slate-400 font-bold uppercase">{app.service_name || 'Serviço'}</p>
           <div className="flex items-center gap-1.5 text-blue-600 font-bold mt-2 bg-blue-50 w-fit px-2 py-1 rounded-lg">
             <Clock size={12} strokeWidth={3} />
@@ -8012,6 +8370,13 @@ const BarberBroadcastCard = ({ me, isGuest }) => {
               ? <>Você usou os {status.limite} avisos desta semana. Libera de novo {liberaTexto}.</>
               : <>Você ainda tem {status.restantes} de {status.limite} avisos esta semana</>}
           </div>
+          <div className="rounded-xl px-4 py-3 bg-blue-50 border border-blue-100">
+            <p className="text-[11px] font-bold text-blue-800">📲 O aviso vai só para os seus clientes que têm o app instalado e as notificações ligadas.</p>
+            {typeof status.alcance === 'number' && (
+              <p className="text-[11px] font-black text-blue-900 mt-1">{status.alcance} de {status.clientes || 0} {status.clientes === 1 ? 'cliente vai' : 'clientes vão'} receber agora.</p>
+            )}
+            <p className="text-[10px] font-bold text-blue-700 mt-1">Dica: na hora do corte, peça para o cliente baixar o app e ativar as notificações.</p>
+          </div>
           <div>
             <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex justify-between mb-1"><span>Título</span><span>{title.length}/{AVISO_TITULO_MAX}</span></label>
             <input type="text" maxLength={AVISO_TITULO_MAX} value={title} onChange={e => setTitle(e.target.value)} disabled={esgotado} placeholder="Ex: Horários livres hoje!"
@@ -8111,6 +8476,8 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
   const [newSvcDuration, setNewSvcDuration] = useState('45min');
   const [showAddCustomSvc, setShowAddCustomSvc] = useState(false);
   const [showClientHistory, setShowClientHistory] = useState(false);
+  const [noShowLocal, setNoShowLocal] = useState(() => new Set());
+  const [showFullAgenda, setShowFullAgenda] = useState(false);
   const [focusComandaId, setFocusComandaId] = useState(null);
 
   const [dayModalDate, setDayModalDate] = useState(null);
@@ -8198,6 +8565,17 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
   const allAppointments = [...confirmed, ...manualAppointments].sort((a, b) => new Date(`${a.date}T${a.time}`) - new Date(`${b.date}T${b.time}`));
   const allAppointmentsFull = [...confirmedAll, ...manualAppointments].sort((a, b) => new Date(`${a.date}T${a.time}`) - new Date(`${b.date}T${b.time}`));
   const revenue = confirmed.reduce((acc, curr) => acc + (Number(curr.price) || 0), 0);
+  const clientAvatars = useClientAvatars([...confirmed, ...pending].map(a => a.client_id));
+  const noShowCounts = useMemo(() => {
+    const m = {};
+    confirmed.forEach(a => { if (a.no_show || noShowLocal.has(a.id)) { const k = clientKeyOf(a); m[k] = (m[k] || 0) + 1; } });
+    return m;
+  }, [confirmed, noShowLocal]);
+  const markNoShow = async (app) => {
+    if (!window.confirm(`Marcar que ${app.client_name || 'o cliente'} não veio às ${app.time}?\n\nSó você e outros profissionais veem as faltas.`)) return;
+    setNoShowLocal(prev => { const n = new Set(prev); n.add(app.id); return n; });
+    if (!isGuestBarber) await sb.from('appointments').update({ no_show: true }).eq('id', app.id);
+  };
   const dedupedPending = pending.filter((app, index, self) => index === self.findIndex(t => t.id === app.id));
   const pendingToShow = showAllPending ? dedupedPending : dedupedPending.slice(0, 3);
   const totalAppointmentsForGoal = confirmed.length + manualAppointments.length;
@@ -8840,54 +9218,10 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
           <div className="space-y-6">
             {!isGuestBarber && <CopyLinkButton barber={effectiveUser} />}
 
-            {/* Métricas */}
-            <div className="grid grid-cols-2 gap-4">
-              <div className="bg-slate-900 text-white p-5 rounded-2xl shadow-lg">
-                <p className="text-slate-400 text-[10px] font-bold uppercase mb-1 tracking-wider">Faturamento</p>
-                <p className="text-2xl font-black">R$ {revenue}</p>
-              </div>
-              <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm">
-                <p className="text-slate-400 text-[10px] font-bold uppercase mb-1 tracking-wider">Agendamentos</p>
-                <div className="flex gap-2 items-baseline">
-                  <p className="text-2xl font-black text-slate-900" style={dk}>{confirmed.length}</p>
-                  {dedupedPending.length > 0 && (
-                    <span className="text-xs text-orange-500 font-bold">({dedupedPending.length} novos)</span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* ── Fidelidade: aviso das moedas ── */}
-            <button onClick={() => setActiveTab('loyalty')}
-              className="w-full text-left bg-gradient-to-br from-amber-400 to-orange-500 rounded-2xl p-4 shadow-lg active:scale-95 transition-all">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-white/25 rounded-xl flex items-center justify-center text-xl flex-shrink-0">🪙</div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-white font-black text-sm leading-tight">Mantenha seus clientes fiéis entregando moedas</p>
-                  <p className="text-white/90 text-[10px] font-bold mt-0.5 leading-snug">
-                    {coinValue > 0
-                      ? `Cada moeda vale ${fmtBRL(coinValue)}. Toque para ajustar e ver seus assinantes.`
-                      : 'Defina quanto vale cada moeda (R$ 0,50, R$ 1,00...) e crie planos de assinatura.'}
-                  </p>
-                </div>
-                <ChevronRight size={18} className="text-white flex-shrink-0" />
-              </div>
-            </button>
-
-            {/* ── PRÓXIMOS 5 ATENDIMENTOS (com lembrete WhatsApp) ── */}
             {(() => {
               const now = new Date();
-              const nowDateStr = localISO(now); // data LOCAL (toISOString usava UTC e errava depois das 21h)
+              const nowDateStr = localISO(now);
               const nowTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-              const upcoming = allAppointments.filter(a => {
-                if (!a.date || !a.time) return false;
-                if (a.date > nowDateStr) return true;
-                if (a.date === nowDateStr && a.time > nowTimeStr) return true;
-                return false;
-              }).slice(0, 5);
-
-              if (!upcoming.length) return null;
-
               const sendReminder = (app) => {
                 const nome = app.client_name || app.client || 'Cliente';
                 const servico = app.service_name || app.service || 'seu serviço';
@@ -8915,90 +9249,70 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                 }
               };
 
-              const isToday = (dateStr) => dateStr === nowDateStr;
-              const isSoon = (dateStr, timeStr) => {
-                if (dateStr !== nowDateStr) return false;
-                const [h, m] = timeStr.split(':').map(Number);
-                const apptMin = h * 60 + m;
-                const nowMin = now.getHours() * 60 + now.getMinutes();
-                return apptMin - nowMin <= 120 && apptMin > nowMin;
-              };
-
+              const hojeList = allAppointments.filter(x => x.date === nowDateStr);
+              const hojeFat = hojeList.reduce((t, x) => t + (Number(x.price) || 0), 0);
+              const restantesHoje = hojeList.filter(x => x.time > nowTimeStr).length;
+              const diaLabel = now.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
               return (
-                <section>
-                  <div className="flex items-center gap-2 mb-3">
-                    <div className="w-7 h-7 bg-blue-50 rounded-xl flex items-center justify-center">
-                      <Bell size={14} className="text-blue-500" />
+                <>
+                  <div className="bg-slate-900 text-white rounded-3xl p-5 shadow-lg">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{diaLabel}</p>
+                    <p className="text-lg font-black mt-0.5">{restantesHoje > 0 ? `Faltam ${restantesHoje} ${restantesHoje === 1 ? 'atendimento' : 'atendimentos'} hoje` : hojeList.length ? 'Dia concluído 👏' : 'Nenhum atendimento hoje'}</p>
+                    <div className="grid grid-cols-3 gap-2 mt-4">
+                      <div className="bg-white/10 rounded-2xl py-2.5 text-center"><p className="text-xl font-black leading-none">{hojeList.length}</p><p className="text-[9px] font-bold text-slate-300 uppercase mt-1">Hoje</p></div>
+                      <div className="bg-white/10 rounded-2xl py-2.5 text-center"><p className="text-xl font-black leading-none">R$ {hojeFat.toFixed(0)}</p><p className="text-[9px] font-bold text-slate-300 uppercase mt-1">Previsto hoje</p></div>
+                      <button onClick={() => { const el = document.getElementById('novas-solicitacoes'); if (el) el.scrollIntoView({ behavior: 'smooth' }); }} className={`rounded-2xl py-2.5 text-center ${dedupedPending.length ? 'bg-orange-500' : 'bg-white/10'}`}><p className="text-xl font-black leading-none">{dedupedPending.length}</p><p className="text-[9px] font-bold text-white/80 uppercase mt-1">Pedidos</p></button>
                     </div>
-                    <h3 className="font-black text-slate-900 text-sm" style={dk}>Próximos Atendimentos</h3>
-                    <span className="ml-auto bg-blue-100 text-blue-700 text-[10px] font-black px-2 py-0.5 rounded-full">
-                      {upcoming.length}
-                    </span>
+                    <p className="text-[10px] text-slate-400 font-bold mt-3">Total confirmado: R$ {revenue} · {confirmed.length} agendamentos</p>
                   </div>
-                  <div className="space-y-2">
-                    {upcoming.map((app, idx) => {
-                      const nome = app.client_name || app.client || '—';
-                      const servico = app.service_name || app.service || 'Serviço';
-                      const dia = app.date ? app.date.split('-').reverse().join('/') : '';
-                      const hora = app.time || '';
-                      const fone = (app.phone || '').replace(/\D/g, '');
-                      const hoje = isToday(app.date);
-                      const soon = isSoon(app.date, app.time);
 
-                      return (
-                        <div key={app.id || idx}
-                          className={`bg-white rounded-2xl border shadow-sm p-4 flex items-center gap-3
-                            ${soon ? 'border-orange-200 border-l-4 border-l-orange-400' : 'border-slate-100 border-l-4 border-l-blue-400'}`}>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap mb-0.5">
-                              <p className="font-black text-slate-900 text-sm truncate" style={dk}>{nome}</p>
-                              {soon && (
-                                <span className="text-[9px] font-black bg-orange-100 text-orange-600 px-2 py-0.5 rounded-full animate-pulse">
-                                  Em breve!
-                                </span>
-                              )}
-                              {hoje && !soon && (
-                                <span className="text-[9px] font-black bg-blue-50 text-blue-500 px-2 py-0.5 rounded-full">
-                                  Hoje
-                                </span>
-                              )}
-                              {app.client_response === 'confirmado' && (
-                                <span className="text-[9px] font-black bg-green-100 text-green-700 px-2 py-0.5 rounded-full">
-                                  ✅ Confirmou
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[10px] text-slate-400 font-bold uppercase truncate">{servico}</p>
-                            <div className="flex items-center gap-1.5 mt-0.5">
-                              <Clock size={10} className="text-blue-400" />
-                              <span className="text-[10px] text-blue-500 font-bold">{dia} às {hora}</span>
-                            </div>
-                          </div>
-                          <button
-                            onClick={() => sendReminder(app)}
-                            title="Enviar lembrete no WhatsApp"
-                            className={`flex-shrink-0 flex flex-col items-center gap-1 p-2.5 rounded-xl transition-all active:scale-95
-                              ${fone
-                                ? 'bg-green-50 border border-green-200 text-green-700 hover:bg-green-100'
-                                : 'bg-slate-50 border border-slate-200 text-slate-400'}`}>
-                            <Phone size={14} />
-                            <span className="text-[8px] font-black uppercase">Lembrar</span>
-                          </button>
-                          <button
-                            onClick={() => cancelUpcoming(app)}
-                            title="Cancelar este horário"
-                            className="flex-shrink-0 flex flex-col items-center gap-1 p-2.5 rounded-xl transition-all active:scale-95 bg-red-50 border border-red-200 text-red-600 hover:bg-red-100">
-                            <X size={14} />
-                            <span className="text-[8px] font-black uppercase">Cancelar</span>
-                          </button>
+                  <FreeSlotsBanner me={effectiveUser} isGuest={isGuestBarber} nowDateStr={nowDateStr} nowTimeStr={nowTimeStr}/>
+
+                  {/* ── Novas Solicitações (agora com aviso de horário ocupado) ── */}
+                  <section id="novas-solicitacoes">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="font-bold text-slate-900 flex items-center gap-2" style={dk}>
+                        Novas Solicitações
+                        {dedupedPending.length > 0 && (
+                          <span className="bg-red-500 text-white text-[10px] px-2 py-0.5 rounded-full animate-pulse">
+                            {dedupedPending.length}
+                          </span>
+                        )}
+                      </h3>
+                      {dedupedPending.length > 3 && (
+                        <button onClick={() => setShowAllPending(!showAllPending)}
+                          className="text-[10px] font-black text-blue-600 uppercase tracking-tight border-b border-blue-200">
+                          {showAllPending ? 'Ver menos' : `Ver todos (${dedupedPending.length})`}
+                        </button>
+                      )}
+                    </div>
+                    {dedupedPending.length === 0
+                      ? <div className="py-8 text-center border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                          <p className="text-slate-400 text-sm">Nenhuma solicitação nova.</p>
                         </div>
-                      );
-                    })}
-                  </div>
-                  <p className="text-[9px] text-slate-400 mt-2 text-center font-bold">
-                    💡 "Lembrar" avisa pelo WhatsApp · "Cancelar" libera o horário e avisa o cliente
-                  </p>
-                </section>
+                      : pendingToShow.map(app => (
+                        <PendingRequestCard
+                          key={app.id}
+                          app={app}
+                          pendingAll={pendingAll}
+                          allAppointmentsFull={allAppointmentsFull}
+                          effectiveUser={effectiveUser}
+                          isGuestBarber={isGuestBarber}
+                          getBlocks={getBlocks}
+                          onUpdateStatus={onUpdateStatus}
+                          setSlotsAvailability={setSlotsAvailability}
+                          sb={sb}
+                          coinValue={coinValue}
+                          isDark={isDark}
+                        />
+                      ))}
+                  </section>
+
+
+                  <AgendaTimeline items={allAppointments} nowDateStr={nowDateStr} nowTimeStr={nowTimeStr}
+                    avatars={clientAvatars} noShowCounts={noShowCounts} noShowLocal={noShowLocal}
+                    onRemind={sendReminder} onCancel={cancelUpcoming} onNoShow={markNoShow} dk={dk} isDark={isDark}/>
+                </>
               );
             })()}
 
@@ -9061,45 +9375,22 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
               )}
             </section>
 
-            {/* ── Novas Solicitações (agora com aviso de horário ocupado) ── */}
-            <section>
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-bold text-slate-900 flex items-center gap-2" style={dk}>
-                  Novas Solicitações
-                  {dedupedPending.length > 0 && (
-                    <span className="bg-red-500 text-white text-[10px] px-2 py-0.5 rounded-full animate-pulse">
-                      {dedupedPending.length}
-                    </span>
-                  )}
-                </h3>
-                {dedupedPending.length > 3 && (
-                  <button onClick={() => setShowAllPending(!showAllPending)}
-                    className="text-[10px] font-black text-blue-600 uppercase tracking-tight border-b border-blue-200">
-                    {showAllPending ? 'Ver menos' : `Ver todos (${dedupedPending.length})`}
-                  </button>
-                )}
+            {/* ── Fidelidade: aviso das moedas ── */}
+            <button onClick={() => setActiveTab('loyalty')}
+              className="w-full text-left bg-gradient-to-br from-amber-400 to-orange-500 rounded-2xl p-4 shadow-lg active:scale-95 transition-all">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-white/25 rounded-xl flex items-center justify-center text-xl flex-shrink-0">🪙</div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-white font-black text-sm leading-tight">Mantenha seus clientes fiéis entregando moedas</p>
+                  <p className="text-white/90 text-[10px] font-bold mt-0.5 leading-snug">
+                    {coinValue > 0
+                      ? `Cada moeda vale ${fmtBRL(coinValue)}. Toque para ajustar e ver seus assinantes.`
+                      : 'Defina quanto vale cada moeda (R$ 0,50, R$ 1,00...) e crie planos de assinatura.'}
+                  </p>
+                </div>
+                <ChevronRight size={18} className="text-white flex-shrink-0" />
               </div>
-              {dedupedPending.length === 0
-                ? <div className="py-8 text-center border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-                    <p className="text-slate-400 text-sm">Nenhuma solicitação nova.</p>
-                  </div>
-                : pendingToShow.map(app => (
-                  <PendingRequestCard
-                    key={app.id}
-                    app={app}
-                    pendingAll={pendingAll}
-                    allAppointmentsFull={allAppointmentsFull}
-                    effectiveUser={effectiveUser}
-                    isGuestBarber={isGuestBarber}
-                    getBlocks={getBlocks}
-                    onUpdateStatus={onUpdateStatus}
-                    setSlotsAvailability={setSlotsAvailability}
-                    sb={sb}
-                    coinValue={coinValue}
-                    isDark={isDark}
-                  />
-                ))}
-            </section>
+            </button>
 
             {/* ── Agenda do dia / próximos ── */}
             {(() => {
@@ -9137,14 +9428,15 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
 
               return (
                 <section>
-                  <h3 className="font-bold text-slate-900 mb-4 flex items-center gap-2" style={dk}>
-                    <Calendar size={18} className="text-blue-500" /> Agenda Completa
-                  </h3>
-                  {groupedAppointments.length === 0
+                  <button onClick={() => setShowFullAgenda(!showFullAgenda)} className="w-full flex items-center justify-between p-4 bg-white rounded-2xl border border-slate-100 shadow-sm active:scale-95 transition-all">
+                    <span className="font-black text-slate-900 text-sm flex items-center gap-2" style={dk}><Calendar size={18} className="text-blue-500" /> Agenda completa</span>
+                    <ChevronRight size={16} className={`text-slate-400 transition-transform ${showFullAgenda ? 'rotate-90' : ''}`} />
+                  </button>
+                  {!showFullAgenda ? null : groupedAppointments.length === 0
                     ? <div className="py-8 text-center bg-slate-50 border border-slate-100 rounded-2xl">
                         <p className="text-slate-400 text-sm">Sua agenda está vazia.</p>
                       </div>
-                    : <div className="space-y-3">
+                    : <div className="space-y-3 mt-3">
                         {groupedAppointments.map(app => {
                           const lastBlock = app.blocks[app.blocks.length - 1];
                           const timeLabel = app.blocks.length > 1 && app.time && lastBlock.time
@@ -9169,14 +9461,6 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                                   <span className="text-[10px]">{timeLabel} • {app.date?.split('-').reverse().join('/')}</span>
                                 </div>
                               </div>
-                              <button onClick={() => {
-                                setActiveTab('shop');
-                                setFocusComandaId(`__open__${app.id}`);
-                              }} title="Abrir comanda do Loja para este atendimento"
-                                className="flex flex-col items-center justify-center gap-1 ml-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 hover:bg-amber-100 transition-all active:scale-95">
-                                <Tag size={18} />
-                                <span className="text-[8px] font-black uppercase">Bar</span>
-                              </button>
                               <button onClick={() => {
                                 if (window.confirm(`Cancelar o horário de ${app.client_name || app.client}?`)) {
                                   if (app.isManual) {
@@ -9234,45 +9518,14 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                   : `Limite Grátis: ${effectiveUser.my_services?.length || 0}/3`}
               </p>
             </div>
-            {MASTER_SERVICES.map(service => {
-              const userServiceData = effectiveUser.my_services?.find(s => s.id === service.id);
-              const isActive = !!userServiceData;
-              return (
-                <div key={service.id} className={`p-4 rounded-2xl border-2 transition-all ${isActive ? 'border-slate-900 bg-white shadow-md' : 'border-slate-100 bg-slate-50'}`}>
-                  <div className="flex items-center justify-between cursor-pointer" onClick={() => toggleService(service.id, service.defaultPrice)}>
-                    <div className="flex items-center gap-4">
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${isActive ? 'bg-slate-900 text-white' : 'bg-slate-200 text-slate-400'}`}>
-                        {service.icon}
-                      </div>
-                      <div>
-                        <p className={`text-sm font-bold ${isActive ? 'text-slate-900' : 'text-slate-500'}`} style={isActive ? dk : undefined}>{service.name}</p>
-                        <p className="text-[10px] text-slate-400">{service.duration}</p>
-                      </div>
-                    </div>
-                    <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center ${isActive ? 'bg-green-500 border-green-500' : 'border-slate-300'}`}>
-                      {isActive && <div className="w-2 h-2 bg-white rounded-full" />}
-                    </div>
-                  </div>
-                  {isActive && (
-                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-slate-400">PREÇO (R$)</span>
-                      <input type="number" value={userServiceData.price || ''}
-                        onChange={e => updateServicePrice(service.id, e.target.value)}
-                        className="w-24 text-right font-black text-lg bg-slate-50 rounded-md px-2 py-1 outline-none" />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
             {/* Serviços personalizados */}
-            <div className="mt-6 pt-6 border-t-2 border-dashed border-slate-200">
+            <div className="mb-6 pb-6 border-b-2 border-dashed border-slate-200">
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2" style={dk}>
                     <PlusCircle size={16} className="text-purple-600" /> Serviços Personalizados
                   </h3>
-                  <p className="text-[10px] text-slate-400 mt-0.5">Aparecem apenas no seu link de agendamento</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Crie os seus, além dos da lista abaixo</p>
                 </div>
                 <button onClick={() => setShowAddCustomSvc(!showAddCustomSvc)}
                   className={`p-2 rounded-xl transition-all ${showAddCustomSvc ? 'bg-red-50 text-red-500' : 'bg-purple-50 text-purple-600'}`}>
@@ -9317,6 +9570,37 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                 </div>
               )}
             </div>
+            {MASTER_SERVICES.map(service => {
+              const userServiceData = effectiveUser.my_services?.find(s => s.id === service.id);
+              const isActive = !!userServiceData;
+              return (
+                <div key={service.id} className={`p-4 rounded-2xl border-2 transition-all ${isActive ? 'border-slate-900 bg-white shadow-md' : 'border-slate-100 bg-slate-50'}`}>
+                  <div className="flex items-center justify-between cursor-pointer" onClick={() => toggleService(service.id, service.defaultPrice)}>
+                    <div className="flex items-center gap-4">
+                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${isActive ? 'bg-slate-900 text-white' : 'bg-slate-200 text-slate-400'}`}>
+                        {service.icon}
+                      </div>
+                      <div>
+                        <p className={`text-sm font-bold ${isActive ? 'text-slate-900' : 'text-slate-500'}`} style={isActive ? dk : undefined}>{service.name}</p>
+                        <p className="text-[10px] text-slate-400">{service.duration}</p>
+                      </div>
+                    </div>
+                    <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center ${isActive ? 'bg-green-500 border-green-500' : 'border-slate-300'}`}>
+                      {isActive && <div className="w-2 h-2 bg-white rounded-full" />}
+                    </div>
+                  </div>
+                  {isActive && (
+                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
+                      <span className="text-[10px] font-bold text-slate-400">PREÇO (R$)</span>
+                      <input type="number" value={userServiceData.price || ''}
+                        onChange={e => updateServicePrice(service.id, e.target.value)}
+                        className="w-24 text-right font-black text-lg bg-slate-50 rounded-md px-2 py-1 outline-none" />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
           </div>
         )}
 
@@ -9348,6 +9632,17 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                 ))}
               </div>
             )}
+          </section>
+
+          <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+            <h3 className="font-bold text-slate-900">🎂 Desconto de aniversário</h3>
+            <p className="text-[11px] text-slate-500 mt-1">Seus clientes recebem um aviso uns dias antes do aniversário. Quem agendar perto da data aparece com o desconto marcado para você dar na hora de cobrar.</p>
+            <div className="mt-4 flex items-center gap-2 flex-wrap">
+              {[0, 5, 10, 15, 20].map(n => (
+                <button key={n} onClick={async () => { effectiveOnUpdateProfile({ ...effectiveUser, birthday_discount: n }); if (!isGuestBarber) await sb.from('profiles').update({ birthday_discount: n }).eq('id', effectiveUser.id); }}
+                  className={`px-3 h-9 rounded-xl text-xs font-black ${(effectiveUser?.birthday_discount ?? 10) === n ? 'bg-pink-500 text-white' : 'bg-slate-100 text-slate-500'}`}>{n === 0 ? 'Sem desconto' : `${n}%`}</button>
+              ))}
+            </div>
           </section>
 
 
@@ -10199,7 +10494,8 @@ if (path.replace(/\/$/, '') === '/download') { setLoading(false); return; }
               onUpdateStatus={handleUpdateStatus}
               MASTER_SERVICES={MASTER_SERVICES}
               isDark={isDark}
-              onToggleDark={handleToggleDark}/>
+              onToggleDark={handleToggleDark}
+              onPatchUser={(patch) => { const u = { ...user, ...patch }; localStorage.setItem('salao_user_data', JSON.stringify(u)); setUser(u); }}/>
       )}
     </>
   );
