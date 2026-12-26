@@ -793,9 +793,24 @@ const AdminPieChart = ({ data = [] }) => {
 // Não precisa de import novo (usa só ícones que o arquivo já importa).
 // ════════════════════════════════════════════════════════════════════════════
 
+const fmtLastSeen = (ts) => {
+  if (!ts) return { txt: 'nunca registrado', dias: 9999 };
+  const ms = Date.now() - new Date(ts).getTime();
+  const dias = Math.floor(ms / 86400000);
+  if (ms < 3600000) return { txt: 'agora há pouco', dias: 0 };
+  if (dias < 1) return { txt: `há ${Math.floor(ms / 3600000)}h`, dias: 0 };
+  if (dias === 1) return { txt: 'ontem', dias };
+  return { txt: `há ${dias} dias`, dias };
+};
+const LastSeenBadge = ({ ts }) => {
+  const { txt, dias } = fmtLastSeen(ts);
+  const cls = dias <= 2 ? 'bg-green-900/50 text-green-400' : dias <= 7 ? 'bg-amber-900/50 text-amber-400' : 'bg-red-900/50 text-red-400';
+  return <span className={`text-[9px] font-black px-2 py-0.5 rounded-full ${cls}`}>👁 {txt === 'nunca registrado' ? 'último acesso: sem registro' : `entrou ${txt}`}</span>;
+};
+
 const ADMIN_PROFILE_COLUMNS =
   'id,name,phone,role,avatar_url,is_visible,featured_rank,admin_tags,created_at,' +
-  'plano_ativo,address,my_services,available_slots,push_token,ios_push_token,onboarding_done,email,broadcast_blocked,membro_fundador';
+  'plano_ativo,address,my_services,available_slots,push_token,ios_push_token,onboarding_done,email,broadcast_blocked,membro_fundador,last_seen_at';
 
 const adminBeep = () => {
   try {
@@ -1075,6 +1090,7 @@ const AdminDashboard = () => {
   const [adminSettings, setAdminSettings] = useState({});
   const [dataLoading, setDataLoading] = useState(false);
   const [tagInputs, setTagInputs] = useState({});
+  const [profSortAusentes, setProfSortAusentes] = useState(false);
   const [savingTags, setSavingTags] = useState({});
   const [toast, setToast] = useState('');
   const [nuType, setNuType] = useState('all');
@@ -1774,6 +1790,7 @@ const AdminDashboard = () => {
                     <p className="text-sm font-bold text-white truncate">{c.name||'Sem nome'}</p>
                     <p className="text-[11px] text-slate-400 truncate">{c.phone||c.email||'—'}</p>
                     <p className="text-[10px] text-slate-500">{apps.length} agendamentos · R$ {spent.toFixed(2)} gastos{c.created_at?` · desde ${new Date(c.created_at).toLocaleDateString('pt-BR')}`:''}</p>
+                    <div className="mt-1"><LastSeenBadge ts={c.last_seen_at}/></div>
                   </div>
                   {c.phone&&<a href={`https://wa.me/55${String(c.phone).replace(/\D/g,'')}`} target="_blank" rel="noreferrer" className="p-2 bg-green-700/40 text-green-300 rounded-lg"><MessageCircle size={14}/></a>}
                   <button onClick={()=>handleDeleteProfile(c.id,c.name)} className="p-2 bg-red-700/30 text-red-300 rounded-lg"><Trash2 size={14}/></button>
@@ -1842,9 +1859,10 @@ const AdminDashboard = () => {
             <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
               <div className="p-4 border-b border-slate-800 flex items-center justify-between">
                 <h3 className="font-black text-white text-sm">Todos os Profissionais ({barbers.length})</h3>
+                <button onClick={() => setProfSortAusentes(v => !v)} className={`text-[10px] font-black px-3 py-1.5 rounded-lg ${profSortAusentes ? 'bg-red-700/40 text-red-300' : 'bg-slate-800 text-slate-300'}`}>{profSortAusentes ? '✓ Sumidos primeiro' : 'Ordenar: sumidos primeiro'}</button>
               </div>
               <div className="divide-y divide-slate-800 max-h-[600px] overflow-y-auto">
-                {barbers.map(b => {
+                {(profSortAusentes ? [...barbers].sort((x, y) => fmtLastSeen(y.last_seen_at).dias - fmtLastSeen(x.last_seen_at).dias) : barbers).map(b => {
                   const currentTags = (b.admin_tags || []).join(', ');
                   const tagInput = tagInputs[b.id] !== undefined ? tagInputs[b.id] : currentTags;
                   const rating = getBarberRating(b);
@@ -1870,6 +1888,7 @@ const AdminDashboard = () => {
                             <span className="text-[9px] text-slate-500">{appCount} atend. · R$ {revenue}</span>
                             <span className={`text-[9px] font-black px-2 py-0.5 rounded-full ${b.is_visible ? 'bg-green-900/50 text-green-400' : 'bg-red-900/50 text-red-400'}`}>{b.is_visible ? 'Visível' : 'Oculto'}</span>
                             <span className={`text-[9px] font-black px-2 py-0.5 rounded-full ${pushOn ? 'bg-blue-900/50 text-blue-400' : 'bg-slate-800 text-slate-500'}`}>{pushOn ? '🔔 Push ativo' : 'Sem push'}</span>
+                            <LastSeenBadge ts={b.last_seen_at}/>
                           </div>
                           {(b.admin_tags || []).length > 0 && (
                             <div className="flex flex-wrap gap-1 mt-1.5">
@@ -1989,34 +2008,6 @@ const ReportsSection = ({ appointments, user, isGuest, onUpdateProfile, supabase
           <SimpleBarChart data={recentRevenue} color="#10b981" height={72}/>
         </div>
       )}
-      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4">
-        <div className="flex items-center gap-2 mb-3"><TrendingUp size={16} className="text-blue-500"/><p className="font-bold text-slate-900 text-sm">Análise de Valor de Tempo</p></div>
-        <div className="flex items-center gap-3 mb-4">
-          <label className="text-xs font-bold text-slate-500 whitespace-nowrap">Minha hora vale:</label>
-          <div className="flex-1 relative">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">R$</span>
-            <input type="number" value={hourlyRate} onChange={e=>setHourlyRate(Number(e.target.value))}
-              className="w-full pl-8 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-black outline-none focus:border-blue-400"/>
-          </div>
-          <button onClick={()=>saveHourlyRate(hourlyRate)} disabled={savingRate||isGuest}
-            className="px-3 py-2.5 bg-blue-600 text-white rounded-xl text-xs font-bold active:scale-95 disabled:opacity-50">
-            {savingRate?'...':'Salvar'}
-          </button>
-        </div>
-        <div className="space-y-2">
-          {[{label:'30 minutos',mins:30},{label:'1 hora',mins:60},{label:'2 horas',mins:120},{label:'Dia de trabalho (8h)',mins:480}].map(({label,mins})=>(
-            <div key={mins} className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
-              <span className="text-xs font-bold text-slate-600">{label}</span>
-              <span className="text-xs font-black text-green-600">R$ {((mins/60)*hourlyRate).toFixed(2)}</span>
-            </div>
-          ))}
-        </div>
-        <div className="mt-4 p-3 bg-blue-50 rounded-xl border border-blue-100">
-          <p className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-1">Total trabalhado (estimado)</p>
-          <p className="text-lg font-black text-blue-800">{totalHrsWorked}h → R$ {earnedAtRate}</p>
-          <p className="text-[9px] text-blue-500 mt-0.5">Baseado em {allApps.length} atendimentos × 45 min médios</p>
-        </div>
-      </div>
     </div>
   );
 };
@@ -5097,26 +5088,164 @@ const gerarPlaquinha = async (barber) => {
   showBuddySharePreview(dataUrl, text, nomeArq);
 };
 
+const gerarStoryAgenda = async (barber) => {
+  const slug = barber.slug || generateSlug(barber.name || 'profissional', barber.id);
+  const url = getPublicUrl(slug);
+  const W = 1080, H = 1920;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const cor = PLAQ_COLORS[barber.menu_color] || PLAQ_COLORS.blue;
+  x.fillStyle = cor; x.fillRect(0, 0, W, H);
+  let av = null;
+  if (barber.avatar_url) { try { av = await loadImg(barber.avatar_url); } catch (_) {} }
+  if (av) {
+    x.save(); x.globalAlpha = 0.3; x.filter = 'blur(30px)';
+    const s0 = Math.max(W / av.width, H / av.height) * 1.25;
+    x.drawImage(av, (W - av.width * s0) / 2, (H - av.height * s0) / 2, av.width * s0, av.height * s0);
+    x.restore();
+  }
+  const sh = x.createLinearGradient(0, 0, 0, H);
+  sh.addColorStop(0, 'rgba(0,0,0,0.10)'); sh.addColorStop(0.55, 'rgba(0,0,0,0.40)'); sh.addColorStop(1, 'rgba(0,0,0,0.75)');
+  x.fillStyle = sh; x.fillRect(0, 0, W, H);
+  x.textAlign = 'center';
+
+  const r = 130, cx = W / 2, cy = 330;
+  x.beginPath(); x.arc(cx, cy, r + 12, 0, Math.PI * 2); x.fillStyle = 'rgba(255,255,255,0.9)'; x.fill();
+  if (av) {
+    x.save(); x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.closePath(); x.clip();
+    const s1 = Math.max((2 * r) / av.width, (2 * r) / av.height);
+    x.drawImage(av, cx - (av.width * s1) / 2, cy - (av.height * s1) / 2, av.width * s1, av.height * s1);
+    x.restore();
+  } else {
+    x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fillStyle = '#334155'; x.fill();
+    x.fillStyle = '#fff'; x.font = '900 120px system-ui, -apple-system, sans-serif';
+    x.fillText(String(barber.name || '?').trim().charAt(0).toUpperCase(), cx, cy + 42);
+  }
+  x.fillStyle = '#fff';
+  x.font = '800 54px system-ui, -apple-system, sans-serif';
+  x.fillText(String(barber.name || 'Profissional').trim().slice(0, 26), W / 2, 560);
+
+
+  const pad = (n) => String(n).padStart(2, '0');
+  const now = new Date();
+  const hoje = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const agora = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const slots = barber.available_slots || {};
+  const dias = Object.keys(slots).filter(d => d >= hoje && (slots[d] || []).length).sort();
+  let titulo = '', horas = [], ultimos = false;
+  for (const d of dias) {
+    const livres = (slots[d] || []).filter(t => d > hoje || t > agora).sort();
+    if (livres.length) {
+      const amanha = new Date(now); amanha.setDate(amanha.getDate() + 1);
+      const amanhaStr = `${amanha.getFullYear()}-${pad(amanha.getMonth() + 1)}-${pad(amanha.getDate())}`;
+      titulo = d === hoje ? 'Horários livres hoje' : d === amanhaStr ? 'Horários livres amanhã' : `Horários livres ${d.split('-').reverse().slice(0, 2).join('/')}`;
+      horas = livres.slice(0, 6);
+      ultimos = d === hoje && livres.length <= 4;
+      if (ultimos) titulo = livres.length === 1 ? '🔥 Último horário de hoje!' : '🔥 Últimos horários de hoje!';
+      break;
+    }
+  }
+  if (ultimos) {
+    x.font = '900 140px system-ui, -apple-system, sans-serif';
+    x.fillText('ÚLTIMAS', W / 2, 780);
+    x.fillText('VAGAS 🔥', W / 2, 930);
+  } else {
+    x.font = '900 150px system-ui, -apple-system, sans-serif';
+    x.fillText('AGENDA', W / 2, 780);
+    x.fillText('ABERTA ✂️', W / 2, 930);
+  }
+  let y = 1060;
+  if (horas.length) {
+    x.fillStyle = ultimos ? '#fde68a' : 'rgba(255,255,255,0.9)';
+    x.font = '800 52px system-ui, -apple-system, sans-serif';
+    x.fillText(titulo, W / 2, y);
+    y += 50;
+    const cols = Math.min(3, horas.length), bw = 280, bh = 120, gap = 30;
+    horas.forEach((h, i) => {
+      const row = Math.floor(i / 3), col = i % 3;
+      const n = Math.min(3, horas.length - row * 3);
+      const startX = (W - (n * bw + (n - 1) * gap)) / 2;
+      const bx = startX + col * (bw + gap), by = y + row * (bh + gap);
+      x.fillStyle = ultimos ? '#fef3c7' : '#ffffff';
+      x.beginPath(); x.roundRect ? x.roundRect(bx, by, bw, bh, 36) : x.rect(bx, by, bw, bh); x.fill();
+      x.fillStyle = ultimos ? '#c2410c' : cor; x.font = '900 68px system-ui, -apple-system, sans-serif';
+      x.fillText(h.slice(0, 5), bx + bw / 2, by + 84);
+    });
+    y += Math.ceil(horas.length / 3) * (bh + gap) + 40;
+    void cols;
+  } else {
+    x.fillStyle = 'rgba(255,255,255,0.9)';
+    x.font = '800 56px system-ui, -apple-system, sans-serif';
+    x.fillText('Garanta seu horário', W / 2, y + 20);
+    y += 100;
+  }
+
+  const q = 300;
+  try {
+    const qr = await loadImg(`https://api.qrserver.com/v1/create-qr-code/?size=${q}x${q}&margin=0&data=${encodeURIComponent(url)}`);
+    const qy = Math.max(y + 40, 1440);
+    x.fillStyle = '#fff';
+    x.beginPath(); x.roundRect ? x.roundRect(W / 2 - q / 2 - 30, qy - 30, q + 60, q + 60, 36) : x.rect(W / 2 - q / 2 - 30, qy - 30, q + 60, q + 60); x.fill();
+    x.drawImage(qr, W / 2 - q / 2, qy, q, q);
+  } catch (_) {}
+  x.fillStyle = '#ffffff';
+  x.font = '900 52px system-ui, -apple-system, sans-serif';
+  x.fillText('Agende pelo link 👇', W / 2, H - 160);
+  x.fillStyle = 'rgba(255,255,255,0.75)';
+  x.font = '700 40px system-ui, -apple-system, sans-serif';
+  x.fillText(url.replace(/^https?:\/\//, ''), W / 2, H - 95);
+
+  const dataUrl = c.toDataURL('image/png');
+  const nomeArq = `story-agenda-${slug}.png`;
+  const text = ultimos ? `🔥 Últimos horários de hoje! Agende comigo: ${url}` : `Agenda aberta! Agende comigo: ${url}`;
+  try {
+    const blob = await (await fetch(dataUrl)).blob();
+    const file = new window.File([blob], nomeArq, { type: 'image/png' });
+    if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], text });
+      return;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+  }
+  showBuddySharePreview(dataUrl, text, nomeArq);
+};
+
 const PlaquinhaButton = ({ barber }) => {
-  const [busy, setBusy] = useState(false);
-  const gerar = async () => {
-    setBusy(true);
-    try { await gerarPlaquinha(barber); }
-    catch (e) { alert('Não foi possível gerar a plaquinha agora. Tente de novo.'); }
-    setBusy(false);
+  const [busy, setBusy] = useState('');
+  const [open, setOpen] = useState(false);
+  const gerar = async (tipo) => {
+    setBusy(tipo);
+    try { tipo === 'story' ? await gerarStoryAgenda(barber) : await gerarPlaquinha(barber); }
+    catch (e) { alert('Não foi possível gerar a imagem agora. Tente de novo.'); }
+    setBusy('');
   };
   return (
-    <button onClick={gerar} disabled={busy}
-      className="w-full flex items-center gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-3 text-left active:scale-[0.98] transition-all disabled:opacity-60">
-      <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center flex-shrink-0 text-white">
-        {busy ? <Loader2 size={18} className="animate-spin"/> : <span className="text-lg">🪧</span>}
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="font-black text-slate-900 text-sm">Plaquinha com QR code</p>
-        <p className="text-[10px] font-bold text-slate-500">Imprima e cole no espelho: o cliente escaneia e já agenda com você</p>
-      </div>
-      <ChevronRight size={16} className="text-slate-400 flex-shrink-0"/>
-    </button>
+    <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-center gap-3 px-4 py-3 text-left active:scale-[0.98] transition-all">
+        <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center flex-shrink-0 text-white"><span className="text-lg">🪧</span></div>
+        <div className="flex-1 min-w-0">
+          <p className="font-black text-slate-900 text-sm">Divulgar meu link</p>
+          <p className="text-[10px] font-bold text-slate-500">Plaquinha para o espelho ou imagem para os stories</p>
+        </div>
+        <ChevronRight size={16} className={`text-slate-400 flex-shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}/>
+      </button>
+      {open && (
+        <div className="grid grid-cols-2 gap-2 px-3 pb-3">
+          <button onClick={() => gerar('plaq')} disabled={!!busy} className="p-3 rounded-xl bg-blue-50 border border-blue-100 text-left active:scale-95 disabled:opacity-60">
+            <p className="text-xl">{busy === 'plaq' ? '⏳' : '🖨️'}</p>
+            <p className="text-xs font-black text-blue-800 mt-1">Plaquinha com QR</p>
+            <p className="text-[9px] font-bold text-blue-600">Imprima e cole no espelho</p>
+          </button>
+          <button onClick={() => gerar('story')} disabled={!!busy} className="p-3 rounded-xl bg-pink-50 border border-pink-100 text-left active:scale-95 disabled:opacity-60">
+            <p className="text-xl">{busy === 'story' ? '⏳' : '📱'}</p>
+            <p className="text-xs font-black text-pink-700 mt-1">Story "Agenda aberta"</p>
+            <p className="text-[9px] font-bold text-pink-600">Com seus próximos horários livres</p>
+          </button>
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -10352,6 +10481,14 @@ class ErrorBoundary extends React.Component {
 export default function App() {
   const [currentMode, setCurrentMode] = useState(null);
   const [user, setUser] = useState(null);
+  useEffect(() => {
+    if (!user?.id || user?.isGuest) return;
+    const ping = () => { supabase.rpc('marcar_acesso', { p_id: user.id }).then(() => {}, () => {}); };
+    ping();
+    const onVis = () => { if (document.visibilityState === 'visible') ping(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [user?.id]);
   const [barbers, setBarbers] = useState([]);
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
