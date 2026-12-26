@@ -4824,6 +4824,15 @@ const buddyDaysSinceCare = (apps) => {
   return Math.max(0, Math.floor((Date.now() - last) / 86400000));
 };
 
+const isViradaSeason = () => { const d = new Date(); const m = d.getMonth(), day = d.getDate(); return (m === 11 && day >= 26) || (m === 0 && day <= 1); };
+const VIRADA_MOOD = [
+  'Tô no estilo pra virada! 🥂✨',
+  'Já tá no estilo pra virada? Agenda aí! 🥂',
+  'A virada tá chegando e eu tô bagunçado! ✂️🥂',
+  'Socorro! Não dá pra virar o ano assim! Agenda 🙏',
+];
+const buddyMoodText = (level) => isViradaSeason() ? VIRADA_MOOD[level] : BUDDY_MOOD[level].t;
+
 const buddyLevel = (days) => days < 6 ? 0 : days < 9 ? 1 : days < BUDDY_DAYS_DIRTY ? 2 : 3;
 
 const BUDDY_MOOD = [
@@ -4833,55 +4842,144 @@ const BUDDY_MOOD = [
   { t: 'Socorro! Tô todo sujo! Agenda aí 🙏', c: '#dc2626' },
 ];
 
-const BuddyFigure = ({ gender = 'm', skin = BUDDY_SKINS[1], outfit = 'normal', level = 0, size = 72, walking = false, clapping = false, sitting = false }) => {
+const BuddyShoe = ({ x, shoe, skin }) => {
+  if (shoe === 'salto') return (
+    <g>
+      <path d={`M${x - 4} 90 L${x + 4.5} 92.2 Q${x + 7} 93 ${x + 6.5} 95.2 L${x - 1.5} 95.2 Q${x - 2.5} 93 ${x - 4} 93 Z`} fill="#dc2626"/>
+      <rect x={x - 4.6} y="92.6" width="1.8" height="4.4" rx="0.6" fill="#7f1d1d"/>
+    </g>
+  );
+  if (shoe === 'sapatilha') return (
+    <g>
+      <ellipse cx={x + 1.2} cy="94" rx="5.6" ry="2.4" fill="#f472b6"/>
+      <path d={`M${x - 3} 93.2 q4 -2 8 0`} stroke={skin} strokeWidth="1.4" fill="none"/>
+      <circle cx={x + 3.6} cy="92.8" r="1.1" fill="#fff"/>
+    </g>
+  );
+  if (shoe === 'sandalia') return (
+    <g>
+      <ellipse cx={x + 1.2} cy="94" rx="5.2" ry="2.1" fill={skin}/>
+      <rect x={x - 4.2} y="95.2" width="11" height="1.8" rx="0.9" fill="#92400e"/>
+      <path d={`M${x - 2.5} 94.5 L${x + 1.5} 92.2 L${x + 5} 94.5`} stroke="#b45309" strokeWidth="1.3" fill="none" strokeLinecap="round"/>
+    </g>
+  );
+  return (
+    <g>
+      <path d={`M${x - 4} 90.5 h6.5 q5 0 5.2 3.6 q0 1.8 -1.8 1.8 h-9.6 q-1.6 0 -1.6 -1.8 Z`} fill="#3f2a1d"/>
+      <path d={`M${x - 4} 95.3 h11`} stroke="#1c120b" strokeWidth="1.2"/>
+      <circle cx={x + 2} cy="91.8" r="0.7" fill="#d6c3b0"/>
+    </g>
+  );
+};
+
+const BuddyFigure = ({ gender = 'm', skin = BUDDY_SKINS[1], outfit = 'normal', shoe, level = 0, size = 72, walking = false, clapping = false, sitting = false }) => {
   const female = gender === 'f';
-  const shirt = outfit === 'natal' ? '#dc2626' : female ? '#db2777' : '#2563eb';
-  const pants = outfit === 'natal' ? '#166534' : '#1e293b';
-  const hair = '#3b2314';
+  const ano = outfit === 'anonovo';
+  const natal = outfit === 'natal';
+  const salao = outfit === 'salao';
+  const shoeOk = female ? ['salto', 'sapatilha'] : ['sapato', 'sandalia'];
+  const shoeType = shoeOk.includes(shoe) ? shoe : shoeOk[female ? 1 : 0];
+  const shirt = natal ? '#dc2626' : ano ? '#ffffff' : salao ? '#111827' : female ? '#db2777' : '#2563eb';
+  const shirtDark = natal ? '#991b1b' : ano ? '#cbd5e1' : salao ? '#3b82f6' : female ? '#9d174d' : '#1d4ed8';
+  const pants = natal ? '#166534' : ano ? '#e2e8f0' : '#1e293b';
+  const hair = female ? '#4a2a17' : '#2b1a10';
   const dirt = '#6b4f2a';
-  const spots = [[30, 62], [40, 72], [27, 78], [44, 58], [35, 84], [22, 66]].slice(0, level * 2);
+  const idle = !walking && !clapping && !sitting;
+  const spots = [[30, 62], [40, 70], [27, 74], [44, 58], [35, 80], [22, 64]].slice(0, level * 2);
+  const legL = sitting ? 'buddy-sit-l' : walking ? 'buddy-leg-l' : idle && !female ? 'buddy-idle-leg-l' : '';
+  const legR = sitting ? 'buddy-sit-r' : walking ? 'buddy-leg-r' : idle && !female ? 'buddy-idle-leg-r' : '';
+  const armR = clapping ? 'buddy-arm-r-clap' : walking ? 'buddy-arm-r' : idle && female ? 'buddy-wave' : '';
   return (
     <svg width={size} height={size * 1.4} viewBox="0 0 70 100" style={{ overflow: 'visible' }}>
       {level >= 3 && (
         <g className="buddy-stink" stroke="#84cc16" strokeWidth="2" fill="none" opacity="0.8">
-          <path d="M12 20 q4 -6 0 -12 q-4 -6 0 -12"/>
-          <path d="M58 22 q4 -6 0 -12 q-4 -6 0 -12"/>
+          <path d="M10 22 q4 -6 0 -12 q-4 -6 0 -12"/>
+          <path d="M60 24 q4 -6 0 -12 q-4 -6 0 -12"/>
         </g>
       )}
-      <g className={sitting ? 'buddy-sit-l' : walking ? 'buddy-leg-l' : ''} style={{ transformOrigin: '30px 80px' }}>
-        <rect x="26" y="78" width="7" height="16" rx="3" fill={female ? skin : pants}/>
-        <ellipse cx="29" cy="95" rx="6" ry="3" fill="#111827"/>
+      <ellipse cx="35" cy="97" rx="15" ry="2.2" fill="#0f172a" opacity="0.12"/>
+
+      {female && (
+        <path d={level >= 2
+          ? 'M15 30 q-1 -21 20 -21 q21 0 20 21 l3 24 q-3 3 -7 1 l-3 -4 l-2 4 l-3 -15 h-16 l-3 15 l-2 -4 l-3 4 q-4 2 -7 -1 Z'
+          : 'M16 30 q0 -21 19 -21 q19 0 19 21 l1 23 q-4 4 -9 2 l-1 -15 h-20 l-1 15 q-5 2 -9 -2 Z'} fill={hair}/>
+      )}
+
+      <g className={legL} style={{ transformOrigin: '30.5px 76px' }}>
+        <rect x="27" y="75" width="7" height="17" rx="3" fill={female ? skin : pants}/>
+        <BuddyShoe x={30.5} shoe={shoeType} skin={skin}/>
       </g>
-      <g className={sitting ? 'buddy-sit-r' : walking ? 'buddy-leg-r' : ''} style={{ transformOrigin: '40px 80px' }}>
-        <rect x="37" y="78" width="7" height="16" rx="3" fill={female ? skin : pants}/>
-        <ellipse cx="41" cy="95" rx="6" ry="3" fill="#111827"/>
+      <g className={legR} style={{ transformOrigin: '39.5px 76px' }}>
+        <rect x="36" y="75" width="7" height="17" rx="3" fill={female ? skin : pants}/>
+        <BuddyShoe x={39.5} shoe={shoeType} skin={skin}/>
       </g>
-      {female
-        ? <path d="M22 52 L48 52 L54 82 L16 82 Z" fill={shirt}/>
-        : <rect x="21" y="52" width="28" height="30" rx="8" fill={shirt}/>}
-      {outfit === 'natal' && <rect x={female ? 16 : 21} y="76" width={female ? 38 : 28} height="5" rx="2" fill="#fff"/>}
+
+      <rect x="31" y="44" width="8" height="9" rx="3" fill={skin}/>
+      <rect x="31" y="47" width="8" height="3" fill="#000" opacity="0.08"/>
+
+      {female ? (
+        <g>
+          <path d="M23 52 q12 -4.5 24 0 l1.5 12 h-27 Z" fill={shirt} stroke={ano ? shirtDark : 'none'} strokeWidth="0.8"/>
+          <path d="M21.5 63 h27 l6 17 q-19.5 5 -39 0 Z" fill={shirt} stroke={ano ? shirtDark : 'none'} strokeWidth="0.8"/>
+          <path d="M22 63.5 h26" stroke={shirtDark} strokeWidth="1.6"/>
+          <path d="M30.5 52.5 q4.5 4 9 0" stroke={shirtDark} strokeWidth="1.3" fill="none"/>
+        </g>
+      ) : (
+        <g>
+          <path d="M22 53 q13 -5.5 26 0 l1.5 24 q-14.5 4.5 -29 0 Z" fill={shirt} stroke={ano ? shirtDark : 'none'} strokeWidth="0.8"/>
+          <path d="M30 51.8 l5 6 l5 -6" stroke={shirtDark} strokeWidth="1.6" fill="none" strokeLinejoin="round"/>
+          <path d="M23 70 q12 3 24 0" stroke={shirtDark} strokeWidth="0.8" fill="none" opacity="0.5"/>
+        </g>
+      )}
+      {natal && <rect x={female ? 16 : 21} y={female ? 76 : 73} width={female ? 38 : 28} height="4.5" rx="2" fill="#fff"/>}
+      {ano && <><rect x={female ? 22 : 21} y={female ? 62 : 71} width={female ? 26 : 28} height="3.5" rx="1.75" fill="#f59e0b"/>{!female && <><circle cx="35" cy="61" r="1.4" fill="#f59e0b"/><circle cx="35" cy="66" r="1.4" fill="#f59e0b"/></>}</>}
+
+      {salao && (
+        <g>
+          <rect x="28.5" y={female ? 55 : 58} width="13" height="9" rx="2.5" fill="#2563eb"/>
+          <circle cx="32.2" cy={female ? 61.6 : 64.6} r="1.5" fill="none" stroke="#fff" strokeWidth="1"/>
+          <circle cx="37.8" cy={female ? 61.6 : 64.6} r="1.5" fill="none" stroke="#fff" strokeWidth="1"/>
+          <path d={female ? 'M33.2 60.4 L38.6 56.6 M36.8 60.4 L31.4 56.6' : 'M33.2 63.4 L38.6 59.6 M36.8 63.4 L31.4 59.6'} stroke="#fff" strokeWidth="1.1" strokeLinecap="round"/>
+          {!female && <rect x="21" y="71" width="28" height="2.4" fill="#2563eb"/>}
+        </g>
+      )}
       {level >= 2 && <path d="M26 64 l4 4 l-4 4 M44 60 l-4 3 l4 4" stroke="#fef3c7" strokeWidth="1.5" fill="none"/>}
       {level >= 3 && <><rect x="38" y="68" width="7" height="6" fill="#a16207" opacity="0.8"/><rect x="25" y="56" width="6" height="5" fill="#a16207" opacity="0.8"/></>}
-      <g className={clapping ? 'buddy-arm-l-clap' : walking ? 'buddy-arm-l' : ''} style={{ transformOrigin: '22px 56px' }}>
-        <rect x="13" y="54" width="9" height="20" rx="4" fill={shirt}/>
-        <circle cx="17.5" cy="76" r="4" fill={skin}/>
+
+      <g className={clapping ? 'buddy-arm-l-clap' : walking ? 'buddy-arm-l' : ''} style={{ transformOrigin: '22px 55px' }}>
+        <rect x="14" y="60" width="7" height="13" rx="3.5" fill={skin}/>
+        <rect x="13.5" y="53" width="9" height="11" rx="4.5" fill={shirt} stroke={ano ? shirtDark : 'none'} strokeWidth="0.8"/>
+        <circle cx="17.5" cy="74.5" r="3.6" fill={skin}/>
       </g>
-      <g className={clapping ? 'buddy-arm-r-clap' : walking ? 'buddy-arm-r' : ''} style={{ transformOrigin: '48px 56px' }}>
-        <rect x="48" y="54" width="9" height="20" rx="4" fill={shirt}/>
-        <circle cx="52.5" cy="76" r="4" fill={skin}/>
+      <g className={armR} style={{ transformOrigin: '48px 55px' }}>
+        <rect x="49" y="60" width="7" height="13" rx="3.5" fill={skin}/>
+        <rect x="47.5" y="53" width="9" height="11" rx="4.5" fill={shirt} stroke={ano ? shirtDark : 'none'} strokeWidth="0.8"/>
+        <circle cx="52.5" cy="74.5" r="3.6" fill={skin}/>
       </g>
       {spots.map(([x, y], i) => <circle key={i} cx={x} cy={y} r={2 + (i % 2)} fill={dirt} opacity="0.75"/>)}
-      {female && <path d={level >= 2 ? 'M14 28 q-6 22 4 30 l6 -6 M56 28 q6 22 -4 30 l-6 -6' : 'M15 28 q-3 20 5 26 M55 28 q3 20 -5 26'} stroke={hair} strokeWidth="9" strokeLinecap="round" fill="none"/>}
-      <circle cx="35" cy="32" r="19" fill={skin}/>
-      {level >= 1 && <circle cx="26" cy="40" r="2.5" fill={dirt} opacity="0.6"/>}
-      {level >= 2 && <circle cx="44" cy="24" r="3" fill={dirt} opacity="0.6"/>}
-      {level >= 3 && <><circle cx="40" cy="43" r="2.5" fill={dirt} opacity="0.7"/><path d="M28 44 q3 2 6 0" stroke={dirt} strokeWidth="2" fill="none"/></>}
-      {level === 0
-        ? <path d={female ? 'M16 30 q2 -18 19 -18 q17 0 19 18 q-8 -9 -19 -9 q-11 0 -19 9 Z' : 'M17 27 q3 -14 18 -14 q15 0 18 14 q-8 -6 -18 -6 q-10 0 -18 6 Z'} fill={hair}/>
-        : level === 1
-          ? <path d="M16 29 q2 -18 19 -18 q17 0 19 18 l-4 -4 l-3 5 l-4 -6 l-4 5 l-4 -6 l-4 5 l-4 -5 l-3 5 Z" fill={hair}/>
-          : <path d="M14 31 l-2 -14 l7 6 l1 -12 l6 8 l4 -12 l4 11 l6 -10 l2 12 l8 -6 l-2 14 l-4 -4 l-3 5 l-4 -6 l-4 5 l-4 -6 l-4 5 l-4 -5 l-3 5 Z" fill={hair}/>}
-      {outfit === 'natal' && (
+
+      <circle cx="18.5" cy="32" r="3.6" fill={skin}/>
+      <circle cx="51.5" cy="32" r="3.6" fill={skin}/>
+      <circle cx="35" cy="30" r="17" fill={skin}/>
+      <ellipse cx="35" cy="40" rx="11" ry="5" fill="#000" opacity="0.04"/>
+      <circle cx="25.5" cy="37" r="3" fill="#fb7185" opacity="0.28"/>
+      <circle cx="44.5" cy="37" r="3" fill="#fb7185" opacity="0.28"/>
+      {level >= 1 && <circle cx="24" cy="40" r="2.5" fill={dirt} opacity="0.6"/>}
+      {level >= 2 && <circle cx="45" cy="22" r="3" fill={dirt} opacity="0.6"/>}
+      {level >= 3 && <><circle cx="41" cy="42" r="2.5" fill={dirt} opacity="0.7"/><path d="M27 43 q3 2 6 0" stroke={dirt} strokeWidth="2" fill="none"/></>}
+
+      {female
+        ? (level === 0
+            ? <path d="M17.5 29 q1 -16 17.5 -16 q16.5 0 17.5 16 q-5 -7 -11 -8.5 q-4 5.5 -11 6.5 q-7 1 -13 2 Z" fill={hair}/>
+            : <path d="M17 30 q1 -17 18 -17 q17 0 18 17 l-3 -3 l-2 4 l-3 -6 l-3 4 l-4 -6 l-3 5 l-4 -5 l-3 5 l-3 -4 l-2 4 Z" fill={hair}/>)
+        : (level === 0
+            ? <path d="M18 28 q0 -16 17 -16 q17 0 17 15 q-2 -3 -5 -4 q-4 4 -12 4 q-8 0 -12 3 q-3 1 -5 -2 Z" fill={hair}/>
+            : level === 1
+              ? <path d="M17 29 q1 -17 18 -17 q17 0 18 17 l-4 -4 l-3 5 l-4 -6 l-4 5 l-4 -6 l-4 5 l-4 -5 l-3 5 Z" fill={hair}/>
+              : <path d="M15 31 l-2 -14 l7 6 l1 -12 l6 8 l4 -12 l4 11 l6 -10 l2 12 l8 -6 l-2 14 l-4 -4 l-3 5 l-4 -6 l-4 5 l-4 -6 l-4 5 l-4 -5 l-3 5 Z" fill={hair}/>)}
+      {!female && level === 0 && <><rect x="17.5" y="28" width="2.6" height="6" rx="1.3" fill={hair}/><rect x="49.9" y="28" width="2.6" height="6" rx="1.3" fill={hair}/></>}
+
+      {natal && (
         <g>
           <path d="M15 20 Q35 -4 55 20 Z" fill="#dc2626"/>
           <path d="M50 12 Q62 8 62 22" stroke="#dc2626" strokeWidth="5" fill="none" strokeLinecap="round"/>
@@ -4889,13 +4987,31 @@ const BuddyFigure = ({ gender = 'm', skin = BUDDY_SKINS[1], outfit = 'normal', l
           <rect x="13" y="17" width="44" height="6" rx="3" fill="#fff"/>
         </g>
       )}
-      <circle cx="28" cy="33" r="2.4" fill="#111827"/>
-      <circle cx="42" cy="33" r="2.4" fill="#111827"/>
+      {ano && (
+        <g>
+          <path d="M25 16 L35 -9 L45 16 Z" fill="#f59e0b"/>
+          <path d="M30 4 L40 4 M27.5 11 L42.5 11" stroke="#fde68a" strokeWidth="2.4"/>
+          <circle cx="35" cy="-10" r="3.4" fill="#ec4899"/>
+          <circle cx="8" cy="10" r="1.8" fill="#ec4899"/><circle cx="62" cy="6" r="1.8" fill="#3b82f6"/><circle cx="4" cy="30" r="1.5" fill="#f59e0b"/><circle cx="66" cy="34" r="1.5" fill="#22c55e"/>
+        </g>
+      )}
+
+      <path d="M25 26 q3.5 -2.2 7 0" stroke={hair} strokeWidth="1.6" fill="none" strokeLinecap="round"/>
+      <path d="M38 26 q3.5 -2.2 7 0" stroke={hair} strokeWidth="1.6" fill="none" strokeLinecap="round"/>
+      <ellipse cx="28.5" cy="31.5" rx="2.9" ry="3.5" fill="#1f2937"/>
+      <ellipse cx="41.5" cy="31.5" rx="2.9" ry="3.5" fill="#1f2937"/>
+      <circle cx="29.5" cy="30.2" r="1.1" fill="#fff"/>
+      <circle cx="42.5" cy="30.2" r="1.1" fill="#fff"/>
+      {female && <><path d="M25.2 29 l-1.8 -1.6 M25.6 30.6 l-2.2 -0.4" stroke="#1f2937" strokeWidth="0.9" strokeLinecap="round"/><path d="M44.8 29 l1.8 -1.6 M44.4 30.6 l2.2 -0.4" stroke="#1f2937" strokeWidth="0.9" strokeLinecap="round"/></>}
+      {ano && <g fill="none" stroke="#f59e0b" strokeWidth="1.8"><circle cx="28.5" cy="31.5" r="5.4"/><circle cx="41.5" cy="31.5" r="5.4"/><path d="M33.9 31.5 h2.2"/></g>}
+      <path d="M34.2 35 q0.8 1.6 1.6 0" stroke="#000" strokeWidth="0.9" fill="none" opacity="0.35" strokeLinecap="round"/>
       {level === 0 || clapping
-        ? <path d="M28 41 q7 6 14 0" stroke="#111827" strokeWidth="2" fill="none" strokeLinecap="round"/>
+        ? <path d="M29.5 39 q5.5 5.5 11 0 Z" fill="#7f1d1d"/>
         : level >= 2
-          ? <path d="M28 44 q7 -5 14 0" stroke="#111827" strokeWidth="2" fill="none" strokeLinecap="round"/>
-          : <path d="M29 42 h12" stroke="#111827" strokeWidth="2" strokeLinecap="round"/>}
+          ? <path d="M29.5 42 q5.5 -4.5 11 0" stroke="#1f2937" strokeWidth="1.8" fill="none" strokeLinecap="round"/>
+          : <path d="M30.5 40.5 h9" stroke="#1f2937" strokeWidth="1.8" strokeLinecap="round"/>}
+      {(level === 0 || clapping) && <path d="M32 41.6 q3 1.6 6 0" stroke="#fda4af" strokeWidth="1.4" fill="none" strokeLinecap="round"/>}
+      {female && <path d={level === 0 || clapping ? 'M29.5 39 q5.5 5.5 11 0' : 'M30.5 40.5 h9'} stroke="#e11d48" strokeWidth="0.9" fill="none" opacity="0.6"/>}
       {level === 0 && !clapping && <text x="56" y="10" fontSize="10">✨</text>}
       {level >= 3 && <text x="54" y="46" fontSize="9" className="buddy-fly">🪰</text>}
     </svg>
@@ -4926,7 +5042,12 @@ const BUDDY_CSS = `
   @keyframes buddySwing { 0%,100% { transform: rotate(-8deg) } 50% { transform: rotate(14deg) } }
   .buddy-sit-l { animation: buddySwing 1.2s ease-in-out infinite }
   .buddy-sit-r { animation: buddySwing 1.2s ease-in-out infinite .3s }
-  @media (prefers-reduced-motion: reduce) { .buddy-leg-l,.buddy-leg-r,.buddy-arm-l,.buddy-arm-r,.buddy-bob,.buddy-stink,.buddy-fly { animation: none } }
+  @keyframes buddyWave { 0%,55%,100% { transform: rotate(0deg) } 62% { transform: rotate(-155deg) } 70% { transform: rotate(-125deg) } 78% { transform: rotate(-155deg) } 86% { transform: rotate(-125deg) } 93% { transform: rotate(-150deg) } }
+  .buddy-wave { animation: buddyWave 3.2s ease-in-out infinite }
+  @keyframes buddyIdleLeg { 0%,100% { transform: rotate(-7deg) } 50% { transform: rotate(7deg) } }
+  .buddy-idle-leg-l { animation: buddyIdleLeg 1.4s ease-in-out infinite }
+  .buddy-idle-leg-r { animation: buddyIdleLeg 1.4s ease-in-out infinite reverse }
+  @media (prefers-reduced-motion: reduce) { .buddy-leg-l,.buddy-leg-r,.buddy-arm-l,.buddy-arm-r,.buddy-bob,.buddy-stink,.buddy-fly,.buddy-wave,.buddy-idle-leg-l,.buddy-idle-leg-r { animation: none } }
 `;
 
 const loadBuddyPrefs = (user) => {
@@ -5249,7 +5370,8 @@ const PlaquinhaButton = ({ barber }) => {
   );
 };
 
-const shareBuddyImage = async (svgEl, name) => {
+const shareBuddyImage = async (svgEl, name, gender = 'm') => {
+  const fem = gender === 'f';
   if (!svgEl) throw new Error('sem desenho');
   const W = 1080, H = 1350;
   const canvas = document.createElement('canvas');
@@ -5262,8 +5384,8 @@ const shareBuddyImage = async (svgEl, name) => {
   for (let i = 0; i < 40; i++) { ctx.beginPath(); ctx.arc((i * 137) % W, (i * 241) % H, 6 + (i % 5) * 3, 0, Math.PI * 2); ctx.fill(); }
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';
-  ctx.font = '900 78px system-ui, -apple-system, sans-serif';
-  ctx.fillText('Tô no estilo! ✨', W / 2, 190);
+  ctx.font = '900 72px system-ui, -apple-system, sans-serif';
+  ctx.fillText(fem ? 'Tô arrasando! E você? ✨' : 'Tô na régua! E o seu? ✨', W / 2, 190);
   ctx.font = '700 42px system-ui, -apple-system, sans-serif';
   ctx.fillText(name ? `${name.split(' ')[0]} acabou de agendar` : 'Acabei de agendar', W / 2, 260);
   ctx.fillStyle = 'rgba(255,255,255,0.95)';
@@ -5275,7 +5397,11 @@ const shareBuddyImage = async (svgEl, name) => {
   ctx.fillText('✂️ Salão Digital', W / 2, 1150);
   ctx.font = '700 40px system-ui, -apple-system, sans-serif';
   ctx.fillText('salaodigital.app.br', W / 2, 1220);
-  const text = 'Meu bonequinho tá no estilo! ✨ Agendei pelo Salão Digital: https://salaodigital.app.br';
+  ctx.font = '800 44px system-ui, -apple-system, sans-serif';
+  ctx.fillText('📸 @salaodigital.app', W / 2, 1290);
+  const text = fem
+    ? 'Minha bonequinha tá arrasando, e a sua? ✨ Baixa o Salão Digital e monta a sua: https://salaodigital.app.br · @salaodigital.app'
+    : 'Meu bonequinho tá na régua, e o seu? ✨ Baixa o Salão Digital e monta o seu: https://salaodigital.app.br · @salaodigital.app';
   const dataUrl = canvas.toDataURL('image/png');
   try {
     const blob = await (await fetch(dataUrl)).blob();
@@ -5320,7 +5446,10 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
   const [sharing, setSharing] = useState(false);
   const doShare = async () => {
     setSharing(true);
-    try { await shareBuddyImage(shareRef.current?.querySelector('svg'), user?.name); }
+    try {
+      await shareBuddyImage(shareRef.current?.querySelector('svg'), user?.name, prefs.gender);
+      if (!prefs.salaoUnlocked) { save({ salaoUnlocked: true, outfit: 'salao' }); setTimeout(() => alert('🎉 Você liberou a roupa exclusiva do Salão Digital! Seu bonequinho já está usando.'), 400); }
+    }
     catch (e) { alert('Não foi possível gerar a imagem agora. (' + ((e && e.message) || 'erro') + ')'); }
     setSharing(false);
   };
@@ -5442,10 +5571,10 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
 
   useEffect(() => {
     if (prefs.hidden) return;
-    const t1 = setTimeout(() => setBubble(BUDDY_MOOD[level].t), 1500);
+    const t1 = setTimeout(() => setBubble(buddyMoodText(level)), 1500);
     const t2 = setTimeout(() => setBubble(null), 6000);
     const iv = setInterval(() => {
-      setBubble(BUDDY_MOOD[level].t);
+      setBubble(buddyMoodText(level));
       setTimeout(() => setBubble(null), 4500);
     }, 45000);
     return () => { clearTimeout(t1); clearTimeout(t2); clearInterval(iv); };
@@ -5528,7 +5657,7 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
               <div className="bg-slate-50 rounded-2xl p-2 flex-shrink-0"><BuddyFigure {...prefs} level={level} size={64}/></div>
               <div className="flex-1 min-w-0">
                 <p className="text-lg font-black text-slate-900">Seu bonequinho</p>
-                <p className="text-xs font-black" style={{ color: BUDDY_MOOD[level].c }}>{BUDDY_MOOD[level].t}</p>
+                <p className="text-xs font-black" style={{ color: BUDDY_MOOD[level].c }}>{buddyMoodText(level)}</p>
                 <div className="mt-2 h-2.5 bg-slate-100 rounded-full overflow-hidden">
                   <div className="h-full rounded-full transition-all" style={{ width: `${100 - pct}%`, background: BUDDY_MOOD[level].c }}/>
                 </div>
@@ -5542,7 +5671,7 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Personagem</p>
               <div className="grid grid-cols-2 gap-2">
                 {[['m', 'Homem'], ['f', 'Mulher']].map(([v, l]) => (
-                  <button key={v} onClick={() => save({ gender: v })}
+                  <button key={v} onClick={() => save({ gender: v, shoe: v === 'f' ? 'sapatilha' : 'sapato' })}
                     className={`py-2.5 rounded-xl text-sm font-black border-2 ${prefs.gender === v ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600'}`}>{l}</button>
                 ))}
               </div>
@@ -5561,10 +5690,27 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
             <div>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Roupa</p>
               <div className="grid grid-cols-2 gap-2">
-                {[['normal', '👕 Normal'], ['natal', '🎅 Natal']].map(([v, l]) => (
+                {[['normal', '👕 Normal'], ['anonovo', '🥂 Ano Novo']].map(([v, l]) => (
                   <button key={v} onClick={() => save({ outfit: v })}
                     className={`py-2.5 rounded-xl text-sm font-black border-2 ${prefs.outfit === v ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600'}`}>{l}</button>
                 ))}
+                <button onClick={() => prefs.salaoUnlocked ? save({ outfit: 'salao' }) : alert('Compartilhe seu bonequinho uma vez para liberar a roupa exclusiva do Salão Digital! 💈')}
+                  className={`col-span-2 py-2.5 rounded-xl text-sm font-black border-2 ${prefs.outfit === 'salao' ? 'border-blue-600 bg-blue-50 text-blue-700' : prefs.salaoUnlocked ? 'border-slate-200 text-slate-600' : 'border-dashed border-slate-300 text-slate-400'}`}>
+                  {prefs.salaoUnlocked ? '💈 Salão Digital (exclusiva)' : '🔒 Salão Digital · compartilhe para liberar'}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Sapato</p>
+              <div className="grid grid-cols-2 gap-2">
+                {(prefs.gender === 'f' ? [['sapatilha', '🩰 Sapatilha'], ['salto', '👠 Salto']] : [['sapato', '👞 Sapato'], ['sandalia', '🩴 Sandália']]).map(([v, l]) => {
+                  const atual = prefs.shoe || (prefs.gender === 'f' ? 'sapatilha' : 'sapato');
+                  return (
+                    <button key={v} onClick={() => save({ shoe: v })}
+                      className={`py-2.5 rounded-xl text-sm font-black border-2 ${atual === v ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600'}`}>{l}</button>
+                  );
+                })}
               </div>
             </div>
 
@@ -5573,6 +5719,7 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
               className="w-full py-3 rounded-2xl bg-gradient-to-r from-blue-600 to-pink-600 text-white font-black text-sm flex items-center justify-center gap-2 disabled:opacity-60">
               {sharing ? <Loader2 size={16} className="animate-spin"/> : <Share2 size={16}/>} Compartilhar meu bonequinho
             </button>
+            {!prefs.salaoUnlocked && <p className="text-[11px] text-blue-600 font-black text-center -mt-1">💈 Compartilhe e libere a roupa exclusiva do Salão Digital</p>}
             <p className="text-[11px] text-slate-500 font-bold text-center">Ele só fica limpinho quando você agenda um horário. Arraste para o lado para esconder.</p>
             <div className="grid grid-cols-2 gap-2">
               <button onClick={() => { setShowSheet(false); save({ hidden: true }); }} className="py-3 rounded-2xl bg-slate-100 text-slate-600 font-black text-sm">Esconder</button>
@@ -5872,6 +6019,50 @@ const ClientProfileView = ({ user, onPatchUser, onBack }) => {
         {saved ? '✓ Salvo!' : busy ? 'Salvando…' : 'Salvar'}
       </button>
     </div>
+  );
+};
+
+const TrocarSenhaCard = ({ user, onChanged }) => {
+  const [open, setOpen] = useState(false);
+  const [atual, setAtual] = useState('');
+  const [nova, setNova] = useState('');
+  const [conf, setConf] = useState('');
+  const [ver, setVer] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const salvar = async () => {
+    setMsg(null);
+    if (nova.length < 4) { setMsg({ t: 'A nova senha precisa ter pelo menos 4 caracteres.', ok: false }); return; }
+    if (nova !== conf) { setMsg({ t: 'A confirmação não bate com a nova senha.', ok: false }); return; }
+    setBusy(true);
+    const { data, error } = await supabase.rpc('trocar_senha', { p_id: user.id, p_atual: atual, p_nova: nova });
+    setBusy(false);
+    if (error) { setMsg({ t: 'Não foi possível trocar agora. Tente de novo.', ok: false }); return; }
+    if (data === 'senha_errada') { setMsg({ t: 'A senha atual está errada.', ok: false }); return; }
+    if (data !== 'ok') { setMsg({ t: 'Não foi possível trocar agora. Tente de novo.', ok: false }); return; }
+    try { const saved = JSON.parse(localStorage.getItem('salao_user_data') || 'null'); if (saved && saved.id === user.id) localStorage.setItem('salao_user_data', JSON.stringify({ ...saved, password: nova })); } catch (_) {}
+    onChanged && onChanged(nova);
+    setAtual(''); setNova(''); setConf('');
+    setMsg({ t: '✓ Senha trocada! Use a nova senha no próximo login.', ok: true });
+  };
+  const inp = 'w-full bg-slate-50 p-3 rounded-xl border-2 border-slate-200 text-sm font-medium outline-none focus:border-blue-400';
+  return (
+    <section className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-center justify-between p-5">
+        <span className="font-bold text-slate-900 flex items-center gap-2">🔒 Trocar senha</span>
+        <ChevronRight size={16} className={`text-slate-400 transition-transform ${open ? 'rotate-90' : ''}`}/>
+      </button>
+      {open && (
+        <div className="px-5 pb-5 space-y-3">
+          <input type={ver ? 'text' : 'password'} value={atual} onChange={e => setAtual(e.target.value)} placeholder="Senha atual" className={inp}/>
+          <input type={ver ? 'text' : 'password'} value={nova} onChange={e => setNova(e.target.value)} placeholder="Nova senha" className={inp}/>
+          <input type={ver ? 'text' : 'password'} value={conf} onChange={e => setConf(e.target.value)} placeholder="Repita a nova senha" className={inp}/>
+          <label className="flex items-center gap-2 text-xs font-bold text-slate-500"><input type="checkbox" checked={ver} onChange={e => setVer(e.target.checked)}/> Mostrar senhas</label>
+          {msg && <p className={`text-xs font-bold rounded-xl px-3 py-2 ${msg.ok ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-600'}`}>{msg.t}</p>}
+          <button onClick={salvar} disabled={busy || !atual || !nova || !conf} className="w-full py-3 bg-slate-900 text-white rounded-xl font-black text-sm active:scale-95 disabled:opacity-50">{busy ? 'Salvando…' : 'Salvar nova senha'}</button>
+        </div>
+      )}
+    </section>
   );
 };
 
@@ -6192,7 +6383,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
           <div ref={successBuddyRef} className="bg-white/95 rounded-2xl p-1 flex-shrink-0 buddy-jump"><BuddyFigure {...loadBuddyPrefs(user)} level={0} size={44} clapping/></div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-black">Seu bonequinho tá no estilo! ✨</p>
-            <button onClick={async () => { try { await shareBuddyImage(successBuddyRef.current?.querySelector('svg'), user?.name); } catch (e) { alert('Não foi possível gerar a imagem agora. (' + ((e && e.message) || 'erro') + ')'); } }}
+            <button onClick={async () => { try { await shareBuddyImage(successBuddyRef.current?.querySelector('svg'), user?.name, loadBuddyPrefs(user).gender); } catch (e) { alert('Não foi possível gerar a imagem agora. (' + ((e && e.message) || 'erro') + ')'); } }}
               className="mt-2 px-3 py-2 bg-white text-blue-700 rounded-xl text-xs font-black flex items-center gap-1.5 active:scale-95 transition-all"><Share2 size={14}/> Compartilhar</button>
           </div>
         </div>
@@ -9910,6 +10101,8 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
             )}
           </section>
 
+          {!isGuestBarber && !!effectiveUser?.password && !/^(google|apple)-/i.test(String(effectiveUser.password)) && <TrocarSenhaCard user={effectiveUser} onChanged={(nova) => effectiveOnUpdateProfile({ ...effectiveUser, password: nova })}/>}
+
           <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
             <h3 className="font-bold text-slate-900">🎂 Desconto de aniversário</h3>
             <p className="text-[11px] text-slate-500 mt-1">Seus clientes recebem um aviso uns dias antes do aniversário. Quem agendar perto da data aparece com o desconto marcado para você dar na hora de cobrar.</p>
@@ -10061,7 +10254,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                       type="text"
                       value={tempAddress}
                       onChange={(e) => setTempAddress(e.target.value)}
-                      placeholder="Digite seu endereço completo..."
+                      placeholder="Rua, número - Bairro, Cidade/UF"
                       className="w-full bg-slate-50 p-3 rounded-xl border border-slate-200 text-sm font-medium outline-none focus:border-blue-400"
                     />
                     <button
@@ -10071,6 +10264,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                       OK
                     </button>
                   </div>
+                  <p className="text-[9px] text-slate-400 mt-1">Coloque a cidade: é assim que o cliente perto de você te encontra e o "Como chegar" acerta o caminho.</p>
                 </div>
                 <button onClick={() => {
                   if (isGuestBarber) { alert('Para salvar localização, faça login!'); return; }
