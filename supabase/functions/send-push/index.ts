@@ -262,6 +262,20 @@ serve(async (req) => {
       return json({ success: true, candidatos: targets.length, sent });
     }
 
+    if (mode === "appt_cancelled") {
+      const { data: ap } = await supabase.from("appointments").select("id, client_id, barber_id, date, time, status, service_name")
+        .eq("id", payload.appointment_id).maybeSingle();
+      if (!ap || !ap.client_id || ap.status !== "rejected") return json({ success: true, sent: 0 });
+      const [{ data: dest }, { data: bar }] = await Promise.all([
+        supabase.from("profiles").select("push_token, ios_push_token").eq("id", ap.client_id).maybeSingle(),
+        supabase.from("profiles").select("name").eq("id", ap.barber_id).maybeSingle(),
+      ]);
+      const dia = String(ap.date || "").split("-").reverse().join("/");
+      const sent = await sendFcm(tokensOf(dest ? [dest] : []), "❌ Horário cancelado",
+        `${bar?.name || "O profissional"} cancelou seu horário de ${dia} às ${ap.time || ""}. Abra o app para marcar outro.`, { tipo: "cancelado" });
+      return json({ success: true, sent });
+    }
+
     if (mode === "chat_message") {
       const { data: msg } = await supabase.from("chat_messages")
         .select("id, barber_id, client_id, sender_role, message, barber_name, client_name, created_at, push_sent_at")

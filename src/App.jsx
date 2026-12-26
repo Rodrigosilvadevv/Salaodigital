@@ -623,6 +623,44 @@ const BottomNavBar = ({ activeTab, setActiveTab, tabs, tabLabels, tabIcons, badg
   </nav>
 );
 
+const ArcNavBar = ({ activeTab, setActiveTab, tabs, tabLabels, tabIcons, badges = {} }) => {
+  const mid = (tabs.length - 1) / 2;
+  return (
+    <nav className="fixed left-0 right-0 bottom-0 z-30 pointer-events-none px-3"
+      style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 10px)' }}>
+      <div className="max-w-md mx-auto flex items-end justify-between gap-2">
+        {tabs.map((tab, i) => {
+          const Icon = tabIcons[tab];
+          const active = activeTab === tab;
+          const badge = badges[tab];
+          const dist = Math.abs(i - mid);
+          const lift = dist === 0 ? 18 : dist <= 1 ? 8 : 0;
+          const center = dist === 0;
+          return (
+            <button key={tab} onClick={() => setActiveTab(tab)}
+              className={`pointer-events-auto relative flex flex-col items-center justify-center gap-1 rounded-[22px] transition-all active:scale-90 shadow-[0_8px_24px_rgba(15,23,42,0.18)] border
+                ${center ? 'w-[72px] h-[72px]' : 'flex-1 h-[58px]'}
+                ${active
+                  ? (center ? 'bg-blue-600 text-white border-blue-500' : 'bg-slate-900 text-white border-slate-800')
+                  : (center ? 'bg-blue-50 text-blue-700 border-blue-100' : 'bg-white text-slate-500 border-slate-100')}`}
+              style={{ transform: `translateY(-${lift}px)` }}>
+              <div className="relative">
+                <Icon size={center ? 24 : 19} strokeWidth={active ? 2.5 : 2}/>
+                {badge > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 bg-red-500 text-white text-[8px] font-black min-w-[15px] h-[15px] px-0.5 rounded-full flex items-center justify-center border-2 border-white">
+                    {badge > 9 ? '9+' : badge}
+                  </span>
+                )}
+              </div>
+              <span className={`text-[9px] uppercase tracking-tight ${active ? 'font-black' : 'font-bold'}`}>{tabLabels[tab]}</span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+  );
+};
+
 const GoalCard = ({ totalAppointments, slug, isGuest }) => {
   const META_GOAL=30, progress=Math.min(100,Math.round((totalAppointments/META_GOAL)*100)), achieved=totalAppointments>=META_GOAL, remaining=META_GOAL-totalAppointments;
   const publicUrl=getPublicUrl(slug||'profissional');
@@ -3158,6 +3196,7 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
   };
 
   const handleActivate = async () => {
+    if (!avatarUrl) { alert('Falta sua foto de perfil. Coloque a foto para ativar seu perfil.'); setStep(4); return; }
     setActivating(true);
     try {
       await persistProfile(true);
@@ -3186,6 +3225,7 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
   };
 
   const handleFinish = async () => {
+    if (!avatarUrl) { alert('Falta sua foto de perfil. Coloque a foto para terminar o cadastro.'); setStep(4); return; }
     setSaving(true);
     try {
       const updateData = await persistProfile(true);
@@ -3393,8 +3433,8 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
                 <input id="onboarding-avatar-upload" type="file" accept="image/*" className="hidden"
                   onChange={handleUploadAvatar} disabled={uploadingAvatar}/>
               </div>
-              <p className="text-[11px] text-slate-400 font-bold mt-3 text-center">
-                {avatarUrl ? '✓ Foto de perfil adicionada' : 'Toque na câmera para escolher uma foto'}
+              <p className={`text-[11px] font-bold mt-3 text-center ${avatarUrl ? 'text-green-600' : 'text-red-500'}`}>
+                {avatarUrl ? '✓ Foto de perfil adicionada' : 'Obrigatória: toque na câmera para escolher sua foto'}
               </p>
             </div>
 
@@ -3598,9 +3638,12 @@ const goConfigNext = () => goToMonth(new Date(configCalYear, configCalMonth + 1,
             </button>
           )}
           {step < TOTAL_STEPS && (
-            <button onClick={() => setStep(s => s + 1)}
-              className="flex-1 py-4 bg-slate-900 text-white rounded-2xl font-black text-sm active:scale-95 transition-all shadow-lg">
-              Próximo →
+            <button onClick={() => {
+                if (step === 4 && !avatarUrl) { alert('Coloque sua foto de perfil para continuar. Perfis com foto recebem muito mais clientes!'); return; }
+                setStep(s => s + 1);
+              }}
+              className={`flex-1 py-4 rounded-2xl font-black text-sm active:scale-95 transition-all shadow-lg ${step === 4 && !avatarUrl ? 'bg-slate-300 text-slate-500' : 'bg-slate-900 text-white'}`}>
+              {step === 4 && !avatarUrl ? '📷 Coloque sua foto' : 'Próximo →'}
             </button>
           )}
         </div>
@@ -5685,11 +5728,8 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                 </div>
                 <p className="text-white font-black text-3xl">{totalCoins}</p>
               </div>
-              <div className="h-2.5 bg-white/30 rounded-full overflow-hidden">
-                <div className="h-full bg-white rounded-full transition-all duration-700" style={{ width: `${Math.min(100, (bestCoins / COIN_COST_FREE_CUT) * 100)}%` }} />
-              </div>
-              <p className="text-white/90 text-[10px] font-bold mt-2">
-                {missingForCut === 0 ? 'Você já pode trocar por um corte! 🎉' : `Faltam ${missingForCut} ${missingForCut === 1 ? 'moeda' : 'moedas'} para trocar por um corte`}
+              <p className="text-white/95 text-[11px] font-bold">
+                {bestCoins > 0 ? '💸 Use como desconto na hora de agendar' : 'Agende e ganhe moedas para ter desconto'}
               </p>
             </button>
 
@@ -5808,7 +5848,8 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                   { icon: '✂️', t: 'Cada corte confirmado vale 1 moeda' },
                   { icon: '💎', t: 'Quem tem assinatura ganha moedas extras a cada uso do plano' },
                   { icon: '💰', t: 'Cada profissional define quanto vale a moeda dele' },
-                  { icon: '🎁', t: `Junte ${COIN_COST_FREE_CUT} moedas e troque por um corte` },
+                  { icon: '💸', t: 'Na hora de agendar, ligue "Usar minhas moedas" e o desconto já sai do valor' },
+                  { icon: '✅', t: 'O profissional já recebe o valor certo a cobrar, com o desconto aplicado' },
                 ].map((r, i) => (
                   <div key={i} className="flex items-center gap-3">
                     <div className="w-9 h-9 bg-slate-100 rounded-xl flex items-center justify-center text-base flex-shrink-0">{r.icon}</div>
@@ -5816,7 +5857,6 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                   </div>
                 ))}
               </div>
-              <p className="text-[10px] text-amber-600 font-bold bg-amber-50 border border-amber-100 rounded-xl px-3 py-2 mt-4">🚧 Em breve: a troca por cortes será liberada pelos profissionais.</p>
             </div>
 
             <div>
@@ -5850,17 +5890,14 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                             <p className="font-black text-xl text-amber-500">🪙 {p.coins}</p>
                           </div>
                         </div>
-                        <div className="h-2 bg-slate-100 rounded-full overflow-hidden mb-2">
-                          <div className="h-full bg-gradient-to-r from-amber-400 to-orange-400 rounded-full transition-all duration-700" style={{ width: `${pct}%` }} />
-                        </div>
-                        {p.coinValue > 0 && (
-                          <p className="text-[10px] text-slate-400 font-bold mb-3">
-                            {COIN_COST_FREE_CUT} moedas = {brlMoney(p.coinValue * COIN_COST_FREE_CUT)} de desconto no corte
+                        {p.coinValue > 0 && p.coins > 0 && (
+                          <p className="text-[11px] text-green-700 font-black mb-3 bg-green-50 border border-green-100 rounded-xl px-3 py-2">
+                            💸 Vale até {brlMoney(p.coinValue * p.coins)} de desconto no seu próximo horário com {p.name.split(' ')[0]}
                           </p>
                         )}
-                        <button onClick={handleRedeemFake} disabled={!canRedeem}
-                          className={`w-full py-3 rounded-xl text-xs font-black transition-all ${p.coinValue > 0 ? '' : 'mt-3 '}${canRedeem ? 'bg-amber-500 text-white active:scale-95 shadow-md shadow-amber-100' : 'bg-slate-100 text-slate-400 cursor-not-allowed'}`}>
-                          {canRedeem ? `🎁 Trocar por um corte com ${p.name.split(' ')[0]}` : `Faltam ${COIN_COST_FREE_CUT - p.coins} para trocar com ${p.name.split(' ')[0]}`}
+                        <button onClick={() => p.barber ? openProfile(p.barber, 'wallet') : startBooking()} disabled={p.coins <= 0}
+                          className={`w-full py-3 rounded-xl text-xs font-black transition-all ${p.coinValue > 0 ? '' : 'mt-3 '}${p.coins > 0 ? 'bg-amber-500 text-white active:scale-95 shadow-md shadow-amber-100' : 'bg-slate-100 text-slate-400 cursor-not-allowed'}`}>
+                          {p.coins > 0 ? `✂️ Agendar com ${p.name.split(' ')[0]} usando desconto` : `Agende com ${p.name.split(' ')[0]} para ganhar moedas`}
                         </button>
                         {p.barber && (
                           <button onClick={() => openProfile(p.barber, 'wallet')} className="w-full mt-2 text-[10px] font-black text-blue-600 py-1">Ver perfil</button>
@@ -6448,7 +6485,7 @@ const MENU_THEMES = {
 
 // ─── LOJA / CARDÁPIO (PAINEL DO PROFISSIONAL) ─────────────────────────────────
 const ShopBarSection = ({ effectiveUser, isGuestBarber, sb }) => {
-  const [tab, setTab] = useState('orders');
+  const [tab, setTab] = useState('products');
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -6661,18 +6698,18 @@ const ShopBarSection = ({ effectiveUser, isGuestBarber, sb }) => {
     <div className="space-y-5">
       <div>
         <h2 className="text-lg font-black text-slate-900 mb-1 flex items-center gap-2">
-          <Tag size={20} className="text-amber-500"/> Loja
+          <Tag size={20} className="text-amber-500"/> Vitrine
         </h2>
-        <p className="text-xs text-slate-400">Cardápio digital com QR Code, estoque e vendas</p>
+        <p className="text-xs text-slate-400">Mostre seus produtos com foto e preço. Eles aparecem no seu perfil para os clientes verem.</p>
       </div>
 
       {isGuestBarber && (
         <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-700 font-bold">
-          ⚠️ Crie sua conta para ter seu cardápio e receber pedidos.
+          ⚠️ Crie sua conta para montar sua vitrine.
         </div>
       )}
 
-      <div className="grid grid-cols-4 gap-1.5 bg-slate-100 p-1 rounded-2xl">
+      <div className="hidden">
         {TABS.map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
             className={`relative py-2.5 rounded-xl text-[10px] font-black uppercase tracking-tight transition-all ${tab === t.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-400'}`}>
@@ -8521,8 +8558,8 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
   };
 
   const rating = getBarberRating(effectiveUser);
-  const tabs = ['home', 'chat', 'reports', 'shop', 'config'];
-  const tabLabels = { home: 'Agenda', chat: 'Chat', reports: 'Relatórios', shop: 'Loja', config: 'Ajustes' };
+  const tabs = ['reports', 'chat', 'home', 'shop', 'config'];
+  const tabLabels = { home: 'Agenda', chat: 'Chat', reports: 'Relatórios', shop: 'Vitrine', config: 'Ajustes' };
   const tabIcons = { home: Calendar, chat: MessageCircle, reports: BarChart2, shop: Tag, config: Settings };
 
   return (
@@ -8727,7 +8764,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
         </button>
       </header>
 
-      <main className="p-6 max-w-md mx-auto pb-24">
+      <main className="p-6 max-w-md mx-auto pb-36">
 
         {/* ══════════════════════════ HOME TAB ══════════════════════════ */}
         {activeTab === 'home' && (
@@ -8799,6 +8836,16 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                 }
               };
 
+              const cancelUpcoming = async (app) => {
+                const nome = app.client_name || app.client || 'Cliente';
+                const dia = app.date ? app.date.split('-').reverse().join('/') : '';
+                if (!window.confirm(`Cancelar o horário de ${nome} em ${dia} às ${app.time || ''}?\n\nO horário volta a ficar livre${app.client_id ? ' e o cliente recebe um aviso' : ''}.`)) return;
+                await cancelAppointmentQuick(app);
+                if (!app.isManual && app.client_id && !isGuestBarber) {
+                  sb.functions.invoke('send-push', { body: { mode: 'appt_cancelled', appointment_id: app.id } }).catch(() => {});
+                }
+              };
+
               const isToday = (dateStr) => dateStr === nowDateStr;
               const isSoon = (dateStr, timeStr) => {
                 if (dateStr !== nowDateStr) return false;
@@ -8863,12 +8910,19 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                             <Phone size={14} />
                             <span className="text-[8px] font-black uppercase">Lembrar</span>
                           </button>
+                          <button
+                            onClick={() => cancelUpcoming(app)}
+                            title="Cancelar este horário"
+                            className="flex-shrink-0 flex flex-col items-center gap-1 p-2.5 rounded-xl transition-all active:scale-95 bg-red-50 border border-red-200 text-red-600 hover:bg-red-100">
+                            <X size={14} />
+                            <span className="text-[8px] font-black uppercase">Cancelar</span>
+                          </button>
                         </div>
                       );
                     })}
                   </div>
                   <p className="text-[9px] text-slate-400 mt-2 text-center font-bold">
-                    💡 Toque em "Lembrar" para avisar o cliente pelo WhatsApp
+                    💡 "Lembrar" avisa pelo WhatsApp · "Cancelar" libera o horário e avisa o cliente
                   </p>
                 </section>
               );
@@ -9407,15 +9461,11 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
 
             {/* ── Agenda ── */}
             <section className="bg-white rounded-3xl border border-slate-200 overflow-hidden">
-              <div onClick={() => setShowCalendar(!showCalendar)}
-                className="p-5 flex items-center justify-between bg-slate-50 cursor-pointer">
-                <div className="flex items-center gap-3">
-                  <CalendarDays size={20} />
-                  <h3 className="font-bold text-sm">Horários Disponíveis</h3>
-                </div>
-                <ChevronRight size={18} className={`transition-transform ${showCalendar ? 'rotate-90' : ''}`} />
+              <div className="p-5 flex items-center gap-3 bg-slate-50">
+                <CalendarDays size={20} />
+                <h3 className="font-bold text-sm">Horários Disponíveis</h3>
               </div>
-              {showCalendar && (
+              {true && (
                 <div className="p-5">
                   <div className="flex items-center justify-between mb-3">
                     <button onClick={goConfigPrev} disabled={isPrevConfigDisabled}
@@ -9669,11 +9719,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
             />
 
             {/* ── Meta dos 30 ── */}
-            <GoalCard
-              totalAppointments={totalAppointmentsForGoal}
-              slug={effectiveUser.slug}
-              isGuest={isGuestBarber}
-            />
+
 
             {/* ── Suporte Direto ao Administrador ── */}
             <SupportChat user={effectiveUser} isGuest={isGuestBarber} />
@@ -9701,7 +9747,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
       </main>
 
       {/* Fidelidade e Serviços são sub-telas de Ajustes: mantém "Ajustes" aceso na barra */}
-      <BottomNavBar
+      <ArcNavBar
         activeTab={activeTab === 'services' || activeTab === 'loyalty' ? 'config' : activeTab}
         setActiveTab={setActiveTab}
         tabs={tabs}
