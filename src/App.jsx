@@ -793,7 +793,7 @@ const AdminPieChart = ({ data = [] }) => {
 
 const ADMIN_PROFILE_COLUMNS =
   'id,name,phone,role,avatar_url,is_visible,featured_rank,admin_tags,created_at,' +
-  'plano_ativo,address,my_services,available_slots,push_token,ios_push_token,onboarding_done,email,broadcast_blocked';
+  'plano_ativo,address,my_services,available_slots,push_token,ios_push_token,onboarding_done,email,broadcast_blocked,membro_fundador';
 
 const adminBeep = () => {
   try {
@@ -4185,6 +4185,7 @@ const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
             </StoryRing>
           </div>
           <h1 className="text-white font-black text-3xl leading-tight mb-1 mt-1">{barber.name}</h1>
+          {barber.membro_fundador&&<p className="inline-flex items-center gap-1 bg-amber-400 text-slate-900 text-[10px] font-black px-3 py-1 rounded-full mb-2 uppercase tracking-wide">⭐ Membro Fundador</p>}
           {barber.bio&&<p className="text-white/80 text-sm font-bold italic mb-2">"{barber.bio}"</p>}
           {barber.distanceLabel&&<p className="inline-flex items-center gap-1 bg-blue-600 text-white text-xs font-black px-3 py-1 rounded-full mb-2"><MapPin size={12}/>{barber.distanceLabel}</p>}
           {barber.address&&<p className="text-white/60 text-xs flex items-center justify-center gap-1 mb-3"><MapPin size={11}/>{barber.address}</p>}
@@ -5308,6 +5309,44 @@ const ClientBuddy = ({ user, apps, celebrate = false, onBook, bottomOffset = 96 
   );
 };
 
+const WaitlistJoin = ({ barber, user, defaultDate }) => {
+  const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const [date, setDate] = useState(defaultDate || todayIso());
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(null);
+  useEffect(() => { if (defaultDate) setDate(defaultDate); }, [defaultDate]);
+  if (!barber || !user || user.isGuest) return null;
+  const join = async () => {
+    if (!date) return;
+    setBusy(true);
+    const { error } = await supabase.from('waitlist').upsert(
+      { barber_id: barber.id, client_id: user.id, client_name: user.name || 'Cliente', date, notified_at: null },
+      { onConflict: 'barber_id,client_id,date' }
+    );
+    setBusy(false);
+    if (error) { alert('Não foi possível entrar na lista agora. Tente de novo.'); return; }
+    setDone(date);
+  };
+  return (
+    <div className="mt-5 bg-purple-50 border border-purple-100 rounded-2xl p-4">
+      <p className="text-sm font-black text-purple-800">📋 Lista de espera</p>
+      {done ? (
+        <p className="text-xs font-bold text-purple-700 mt-1">Pronto! Se abrir um horário com {barber.name} em {done.split('-').reverse().join('/')}, você recebe um aviso na hora.</p>
+      ) : (
+        <>
+          <p className="text-[11px] font-bold text-purple-700 mt-1 mb-3">Não achou horário no dia que queria? Entre na lista e avisamos se alguém desmarcar.</p>
+          <div className="flex gap-2">
+            <input type="date" value={date} min={todayIso()} onChange={e => setDate(e.target.value)}
+              className="flex-1 min-w-0 px-3 py-2.5 rounded-xl border border-purple-200 bg-white text-sm font-bold text-slate-900"/>
+            <button onClick={join} disabled={busy || !date}
+              className="px-4 py-2.5 bg-purple-600 text-white rounded-xl text-xs font-black active:scale-95 transition-all disabled:opacity-50">{busy ? '...' : 'Me avise'}</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
 const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onUpdateStatus, MASTER_SERVICES: MS, isDark, onToggleDark }) => {
   const emptyBooking = { service: null, barber: null, price: null, date: null, time: null };
   const [view, setView] = useState('home'); // home | search | wallet | history | booking | success | profile | chats
@@ -5320,6 +5359,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
   const [profileBarber, setProfileBarber] = useState(null);
   const [profileBack, setProfileBack] = useState('home');
   const [subs, setSubs] = useState([]);                       // assinaturas do cliente
+  const [presence, setPresence] = useState({});
   const [rescheduleInfo, setRescheduleInfo] = useState(null); // { ids, date, time } do horário que está sendo trocado
 
   // Texto branco no modo noite (nomes e títulos que ficavam escuros em cima do fundo escuro)
@@ -5689,6 +5729,33 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                       {confirmedNext ? 'Confirmado' : 'Pendente'}
                     </span>
                   </div>
+                  {confirmedNext && !user?.isGuest && (() => {
+                    const startMs = new Date(`${nextApp.date}T${nextApp.time}`).getTime();
+                    if (!(startMs - Date.now() <= 3 * 3600000)) return null;
+                    const resp = presence[nextApp.id] || nextApp.client_response;
+                    if (resp === 'confirmado') return <p className="mt-2 text-[11px] font-black text-green-600 px-1">✅ Você confirmou presença. Até já!</p>;
+                    const confirmar = async () => {
+                      setPresence(p => ({ ...p, [nextApp.id]: 'confirmado' }));
+                      await supabase.from('appointments').update({ client_response: 'confirmado' }).eq('id', nextApp.id);
+                    };
+                    const naoVou = async () => {
+                      if (!window.confirm('Avisar que você não vai conseguir ir? O horário será liberado para outra pessoa.')) return;
+                      const ids = getMyBlockIds(nextApp);
+                      const { error } = await supabase.rpc('cliente_nao_vou', { p_ids: ids, p_client: user.id });
+                      if (error) { alert('Não foi possível avisar agora. Tente de novo.'); return; }
+                      if (typeof onUpdateStatus === 'function') for (const id of ids) { try { await onUpdateStatus(id, 'rejected'); } catch (_) {} }
+                    };
+                    return (
+                      <div className="mt-2 bg-amber-50 border border-amber-100 rounded-2xl p-3">
+                        <p className="text-[11px] font-black text-amber-800 mb-2">⏰ Seu horário está chegando. Vai conseguir ir?</p>
+                        <div className="flex gap-2">
+                          <button onClick={confirmar} className="flex-1 py-2.5 bg-green-600 text-white rounded-xl text-xs font-black active:scale-95 transition-all">✅ Confirmo</button>
+                          <button onClick={naoVou} className="flex-1 py-2.5 bg-white border border-red-200 text-red-600 rounded-xl text-xs font-black active:scale-95 transition-all">Não vou conseguir</button>
+                        </div>
+                        <p className="text-[9px] font-bold text-amber-700 mt-2">Se você não responder, seu horário continua confirmado.</p>
+                      </div>
+                    );
+                  })()}
                 </section>
               );
             })()}
@@ -6142,6 +6209,8 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
                       </div>
                     )}
                   </div>
+
+                  {!rescheduleInfo && <WaitlistJoin barber={bookingData.barber} user={user} defaultDate={bookingData.date}/>}
 
                   {bookingData.time && bookingData.date && (
                     <div className="mt-6 p-4 bg-amber-50 rounded-2xl border border-amber-100">
@@ -8891,6 +8960,11 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                               {hoje && !soon && (
                                 <span className="text-[9px] font-black bg-blue-50 text-blue-500 px-2 py-0.5 rounded-full">
                                   Hoje
+                                </span>
+                              )}
+                              {app.client_response === 'confirmado' && (
+                                <span className="text-[9px] font-black bg-green-100 text-green-700 px-2 py-0.5 rounded-full">
+                                  ✅ Confirmou
                                 </span>
                               )}
                             </div>

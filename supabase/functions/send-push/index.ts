@@ -276,6 +276,65 @@ serve(async (req) => {
       return json({ success: true, sent });
     }
 
+    if (mode === "appt_reminders") {
+      if (!(await isCronOrAdmin(req, supabase, admin_user, admin_pass))) return json({ error: "Acesso negado." }, 403);
+      const now = Date.now();
+      const brDay = (ms: number) => new Date(ms - BR_OFFSET_MS).toISOString().slice(0, 10);
+      const days = [...new Set([brDay(now), brDay(now + 2 * 3600000)])];
+      const { data: apps } = await supabase.from("appointments")
+        .select("id, client_id, barber_id, date, time, service_name, status, reminder_sent_at")
+        .eq("status", "confirmed").in("date", days).is("reminder_sent_at", null).not("client_id", "is", null);
+      const due = (apps || []).filter((a: any) => {
+        if (String(a.service_name || "").endsWith(" (continuação)")) return false;
+        const m = String(a.time || "").match(/^(\d{1,2}):(\d{2})/);
+        if (!m) return false;
+        const [y, mo, d] = String(a.date).split("-").map(Number);
+        const start = Date.UTC(y, mo - 1, d, Number(m[1]), Number(m[2])) + BR_OFFSET_MS;
+        const diff = start - now;
+        return diff > 0 && diff <= 75 * 60000;
+      });
+      let sent = 0;
+      for (const a of due) {
+        const [{ data: dest }, { data: bar }] = await Promise.all([
+          supabase.from("profiles").select("push_token, ios_push_token").eq("id", a.client_id).maybeSingle(),
+          supabase.from("profiles").select("name").eq("id", a.barber_id).maybeSingle(),
+        ]);
+        sent += await sendFcm(tokensOf(dest ? [dest] : []), "⏰ Seu horário é daqui a 1 hora",
+          `${a.service_name || "Atendimento"} com ${bar?.name || "seu profissional"} às ${a.time}. Não vai conseguir ir? Abra o app e avise.`, { tipo: "lembrete" });
+        await supabase.from("appointments").update({ reminder_sent_at: new Date().toISOString() }).eq("id", a.id);
+      }
+      return json({ success: true, candidatos: due.length, sent });
+    }
+
+    if (mode === "slot_freed") {
+      if (!(await isCronOrAdmin(req, supabase, admin_user, admin_pass))) return json({ error: "Acesso negado." }, 403);
+      const { data: ap } = await supabase.from("appointments")
+        .select("id, client_id, client_name, barber_id, date, time, status, client_response, service_name")
+        .eq("id", payload.appointment_id).maybeSingle();
+      if (!ap || ap.status !== "rejected") return json({ success: true, sent: 0 });
+      const { data: bar } = await supabase.from("profiles").select("name, push_token, ios_push_token").eq("id", ap.barber_id).maybeSingle();
+      const dia = String(ap.date || "").split("-").reverse().join("/");
+      let sent = 0;
+      if (ap.client_response === "cancelado") {
+        sent += await sendFcm(tokensOf(bar ? [bar] : []), "🙁 Cliente não vai conseguir ir",
+          `${ap.client_name || "Um cliente"} avisou que não vai às ${ap.time} de ${dia}. O horário foi liberado na sua agenda.`, { tipo: "cliente_cancelou" });
+      }
+      const hoje = new Date(Date.now() - BR_OFFSET_MS).toISOString().slice(0, 10);
+      if (String(ap.date) >= hoje) {
+        const { data: fila } = await supabase.from("waitlist").select("id, client_id")
+          .eq("barber_id", ap.barber_id).eq("date", ap.date).is("notified_at", null)
+          .neq("client_id", ap.client_id || "00000000-0000-0000-0000-000000000000");
+        const ids = (fila || []).map((w: any) => w.client_id);
+        if (ids.length) {
+          const { data: profs } = await supabase.from("profiles").select("push_token, ios_push_token").in("id", ids);
+          sent += await sendFcm(tokensOf(profs), "🎉 Abriu um horário!",
+            `${bar?.name || "Seu profissional"} liberou ${ap.time} em ${dia}. Corre no app para agendar antes que alguém pegue!`, { tipo: "lista_espera", barber_id: String(ap.barber_id) });
+          await supabase.from("waitlist").update({ notified_at: new Date().toISOString() }).in("id", (fila || []).map((w: any) => w.id));
+        }
+      }
+      return json({ success: true, sent });
+    }
+
     if (mode === "chat_message") {
       const { data: msg } = await supabase.from("chat_messages")
         .select("id, barber_id, client_id, sender_role, message, barber_name, client_name, created_at, push_sent_at")
