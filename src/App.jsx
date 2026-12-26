@@ -8664,6 +8664,8 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
   }, [user?.id, isGuestBarber]);
 
   const [tempBio, setTempBio] = useState(effectiveUser?.bio || '');
+  const [tempName, setTempName] = useState(effectiveUser?.name || '');
+  const [nameSaved, setNameSaved] = useState(false);
   const [tempAddress, setTempAddress] = useState(effectiveUser?.address || '');
 
   const appointmentDuration = effectiveUser.appointment_duration || '30min';
@@ -9081,6 +9083,17 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
   };
 
   // ✅ SALVA A BIO COM TRATAMENTO DE ERROS CORRETO
+  const saveName = async () => {
+    const nome = (tempName || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+    if (nome.length < 2) { alert('Digite um nome com pelo menos 2 letras.'); return; }
+    effectiveOnUpdateProfile({ ...effectiveUser, name: nome });
+    setTempName(nome);
+    if (isGuestBarber) return;
+    const { error } = await sb.from('profiles').update({ name: nome }).eq('id', effectiveUser.id);
+    if (error) { alert('Não foi possível salvar o nome: ' + error.message); return; }
+    setNameSaved(true); setTimeout(() => setNameSaved(false), 2000);
+  };
+
   const saveBio = async () => {
     if (isGuestBarber) return;
 
@@ -9862,6 +9875,23 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
                 </div>
               </div>
               <div className="space-y-4">
+                <div>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase flex items-center justify-between mb-1">
+                    <span className="flex items-center gap-1"><User size={11} /> Nome que aparece para os clientes</span>
+                    <span className="font-black text-[10px] text-slate-400">{(tempName || '').length}/30</span>
+                  </label>
+                  <div className="flex gap-2">
+                    <input type="text" maxLength={30} value={tempName || ''} onChange={(e) => setTempName(e.target.value)}
+                      placeholder="Ex: Barbearia do João"
+                      className="flex-1 bg-slate-50 p-3 rounded-xl border-2 border-slate-200 text-sm font-medium outline-none focus:border-blue-400 transition-colors" />
+                    <button onClick={saveName}
+                      className={`px-4 py-3 rounded-xl font-black text-sm active:scale-95 transition-all whitespace-nowrap ${nameSaved ? 'bg-green-600 text-white' : 'bg-blue-600 text-white hover:bg-blue-700'}`}>
+                      {nameSaved ? '✓ Salvo' : '✓ OK'}
+                    </button>
+                  </div>
+                  <p className="text-[9px] text-slate-400 mt-1">Seu link de agendamento continua o mesmo.</p>
+                </div>
+
                 {/* ✅ BIO COM BOTÃO OK */}
                 <div>
                   <label className="text-[10px] font-bold text-slate-400 uppercase flex items-center justify-between mb-1">
