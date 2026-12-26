@@ -5185,6 +5185,9 @@ const gerarStoryAgenda = async (barber) => {
     y += 100;
   }
 
+  x.fillStyle = 'rgba(255,255,255,0.85)';
+  x.font = '800 42px system-ui, -apple-system, sans-serif';
+  x.fillText('via @salaodigital.app', W / 2, H - 250);
   x.fillStyle = '#ffffff';
   x.font = '900 52px system-ui, -apple-system, sans-serif';
   x.fillText('Agende pelo link 👇', W / 2, H - 160);
@@ -5194,7 +5197,7 @@ const gerarStoryAgenda = async (barber) => {
 
   const dataUrl = c.toDataURL('image/png');
   const nomeArq = `story-agenda-${slug}.png`;
-  const text = ultimos ? `🔥 Últimos horários de hoje! Agende comigo: ${url}` : `Agenda aberta! Agende comigo: ${url}`;
+  const text = ultimos ? `🔥 Últimos horários de hoje! Agende comigo: ${url} · @salaodigital.app` : `Agenda aberta! Agende comigo: ${url} · @salaodigital.app`;
   try {
     const blob = await (await fetch(dataUrl)).blob();
     const file = new window.File([blob], nomeArq, { type: 'image/png' });
@@ -5239,6 +5242,7 @@ const PlaquinhaButton = ({ barber }) => {
             <p className="text-xs font-black text-pink-700 mt-1">Story "Agenda aberta"</p>
             <p className="text-[9px] font-bold text-pink-600">Com seus próximos horários livres</p>
           </button>
+          <p className="col-span-2 text-[10px] font-bold text-slate-500 text-center pt-1">No story, marque <a href="https://instagram.com/salaodigital.app" target="_blank" rel="noopener noreferrer" className="text-pink-600 font-black">@salaodigital.app</a> 💈</p>
         </div>
       )}
     </div>
@@ -10117,6 +10121,15 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
 
             {!isGuestBarber && <CopyLinkButton barber={effectiveUser} />}
             {!isGuestBarber && <PlaquinhaButton barber={effectiveUser} />}
+            <a href="https://instagram.com/salaodigital.app" target="_blank" rel="noopener noreferrer"
+              className="w-full flex items-center gap-3 bg-gradient-to-r from-pink-500 via-fuchsia-500 to-orange-400 rounded-2xl px-4 py-3 text-white active:scale-[0.98] transition-all">
+              <span className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center text-lg flex-shrink-0">📸</span>
+              <span className="flex-1 min-w-0">
+                <span className="block font-black text-sm">Siga @salaodigital.app</span>
+                <span className="block text-[10px] font-bold text-white/90">Dicas, novidades do app e destaque para os profissionais</span>
+              </span>
+              <ChevronRight size={16} className="flex-shrink-0"/>
+            </a>
 
             {/* ── Agenda ── */}
             <section className="bg-white rounded-3xl border border-slate-200 overflow-hidden">
