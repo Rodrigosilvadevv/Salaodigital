@@ -5146,14 +5146,18 @@ const gerarStoryAgenda = async (barber) => {
       break;
     }
   }
+  const fitLine = (txt, yy, max) => {
+    let size = max;
+    x.font = `900 ${size}px system-ui, -apple-system, sans-serif`;
+    while (x.measureText(txt).width > W - 140 && size > 60) { size -= 6; x.font = `900 ${size}px system-ui, -apple-system, sans-serif`; }
+    x.fillText(txt, W / 2, yy);
+  };
   if (ultimos) {
-    x.font = '900 140px system-ui, -apple-system, sans-serif';
-    x.fillText('ÚLTIMAS', W / 2, 780);
-    x.fillText('VAGAS 🔥', W / 2, 930);
+    fitLine('ÚLTIMAS', 780, 150);
+    fitLine('VAGAS 🔥', 930, 150);
   } else {
-    x.font = '900 150px system-ui, -apple-system, sans-serif';
-    x.fillText('AGENDA', W / 2, 780);
-    x.fillText('ABERTA ✂️', W / 2, 930);
+    fitLine('AGENDA', 780, 150);
+    fitLine('ABERTA ✂️', 930, 150);
   }
   let y = 1060;
   if (horas.length) {
@@ -5181,14 +5185,6 @@ const gerarStoryAgenda = async (barber) => {
     y += 100;
   }
 
-  const q = 300;
-  try {
-    const qr = await loadImg(`https://api.qrserver.com/v1/create-qr-code/?size=${q}x${q}&margin=0&data=${encodeURIComponent(url)}`);
-    const qy = Math.max(y + 40, 1440);
-    x.fillStyle = '#fff';
-    x.beginPath(); x.roundRect ? x.roundRect(W / 2 - q / 2 - 30, qy - 30, q + 60, q + 60, 36) : x.rect(W / 2 - q / 2 - 30, qy - 30, q + 60, q + 60); x.fill();
-    x.drawImage(qr, W / 2 - q / 2, qy, q, q);
-  } catch (_) {}
   x.fillStyle = '#ffffff';
   x.font = '900 52px system-ui, -apple-system, sans-serif';
   x.fillText('Agende pelo link 👇', W / 2, H - 160);
