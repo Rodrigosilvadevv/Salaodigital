@@ -4200,7 +4200,11 @@ const PublicBarberPage = ({ barber, embedded = false, clientUser = null }) => {
           {barber.membro_fundador&&<p className="inline-flex items-center gap-1 bg-amber-400 text-slate-900 text-[10px] font-black px-3 py-1 rounded-full mb-2 uppercase tracking-wide">⭐ Membro Fundador</p>}
           {barber.bio&&<p className="text-white/80 text-sm font-bold italic mb-2">"{barber.bio}"</p>}
           {barber.distanceLabel&&<p className="inline-flex items-center gap-1 bg-blue-600 text-white text-xs font-black px-3 py-1 rounded-full mb-2"><MapPin size={12}/>{barber.distanceLabel}</p>}
-          {barber.address&&<p className="text-white/60 text-xs flex items-center justify-center gap-1 mb-3"><MapPin size={11}/>{barber.address}</p>}
+          {barber.address&&(()=>{const q=barber.latitude&&barber.longitude?`${barber.latitude},${barber.longitude}`:barber.address;const url=`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;return(
+            <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex flex-col items-center gap-1.5 mb-3 active:scale-95 transition-all">
+              <span className="text-white/70 text-xs flex items-center justify-center gap-1 underline decoration-white/30 underline-offset-2"><MapPin size={11}/>{barber.address}</span>
+              <span className="inline-flex items-center gap-1 bg-white/15 border border-white/20 text-white text-[11px] font-black px-3 py-1.5 rounded-full">🗺️ Como chegar</span>
+            </a>);})()}
 
           {/* Tags do admin + selos */}
           {(adminTags.length>0||showBadges.length>0)&&(
@@ -4942,7 +4946,7 @@ const loadBuddyPrefs = (user) => {
   } catch (_) { return { ...def, ...(user?.buddy || {}) }; }
 };
 
-const showBuddySharePreview = (dataUrl, text) => {
+const showBuddySharePreview = (dataUrl, text, fileName) => {
   const old = document.getElementById('buddy-share-preview');
   if (old) old.remove();
   const wrap = document.createElement('div');
@@ -4966,7 +4970,16 @@ const showBuddySharePreview = (dataUrl, text) => {
   close.style.cssText = 'background:transparent;color:#cbd5e1;font-weight:800;font-size:14px;border:0;padding:8px';
   close.onclick = () => wrap.remove();
   wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
-  wrap.append(img, hint, wa, close);
+  if (fileName) {
+    const dl = document.createElement('a');
+    dl.href = dataUrl;
+    dl.download = fileName;
+    dl.textContent = 'Baixar imagem para imprimir';
+    dl.style.cssText = 'background:#2563eb;color:#fff;font-weight:900;font-size:15px;padding:14px 22px;border-radius:16px;text-decoration:none;width:100%;max-width:340px;text-align:center';
+    wrap.append(img, hint, dl, wa, close);
+  } else {
+    wrap.append(img, hint, wa, close);
+  }
   document.body.appendChild(wrap);
 };
 
@@ -4985,6 +4998,126 @@ const buddySvgToImage = async (svgEl) => {
     const url = window.URL.createObjectURL(new window.Blob([xml], { type: 'image/svg+xml' }));
     try { return await load(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 2000); }
   }
+};
+
+const loadImg = (src) => new Promise((resolve, reject) => {
+  const im = new window.Image();
+  im.crossOrigin = 'anonymous';
+  im.onload = () => resolve(im);
+  im.onerror = () => reject(new Error('imagem'));
+  im.src = src;
+});
+
+const PLAQ_COLORS = { blue: '#2563eb', green: '#16a34a', gray: '#64748b', pink: '#ec4899', black: '#0f172a' };
+
+const gerarPlaquinha = async (barber) => {
+  const slug = barber.slug || generateSlug(barber.name || 'profissional', barber.id);
+  const url = getPublicUrl(slug);
+  const W = 1748, H = 2480;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const cor = PLAQ_COLORS[barber.menu_color] || PLAQ_COLORS.blue;
+  x.fillStyle = cor; x.fillRect(0, 0, W, H);
+  let av = null;
+  if (barber.avatar_url) { try { av = await loadImg(barber.avatar_url); } catch (_) {} }
+  if (av) {
+    x.save();
+    x.globalAlpha = 0.28;
+    x.filter = 'blur(40px)';
+    const s0 = Math.max(W / av.width, H / av.height) * 1.25;
+    x.drawImage(av, (W - av.width * s0) / 2, (H - av.height * s0) / 2, av.width * s0, av.height * s0);
+    x.restore();
+  }
+  const sh = x.createLinearGradient(0, 0, 0, H);
+  sh.addColorStop(0, 'rgba(0,0,0,0.15)'); sh.addColorStop(0.5, 'rgba(0,0,0,0.40)'); sh.addColorStop(1, 'rgba(0,0,0,0.72)');
+  x.fillStyle = sh; x.fillRect(0, 0, W, H);
+
+  x.textAlign = 'center';
+  x.fillStyle = 'rgba(255,255,255,0.85)';
+  x.font = 'italic 900 70px system-ui, -apple-system, sans-serif';
+  x.fillText('SALÃO DIGITAL', W / 2, 150);
+
+  let y = 230;
+  const r = 190, cx = W / 2, cy = y + r;
+  x.beginPath(); x.arc(cx, cy, r + 16, 0, Math.PI * 2); x.fillStyle = 'rgba(255,255,255,0.9)'; x.fill();
+  if (av) {
+    x.save(); x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.closePath(); x.clip();
+    const s1 = Math.max((2 * r) / av.width, (2 * r) / av.height);
+    x.drawImage(av, cx - (av.width * s1) / 2, cy - (av.height * s1) / 2, av.width * s1, av.height * s1);
+    x.restore();
+  } else {
+    x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fillStyle = '#334155'; x.fill();
+    x.fillStyle = '#fff'; x.font = '900 180px system-ui, -apple-system, sans-serif';
+    x.fillText(String(barber.name || '?').trim().charAt(0).toUpperCase(), cx, cy + 64);
+  }
+  y = cy + r + 140;
+  x.fillStyle = '#ffffff';
+  x.font = '900 112px system-ui, -apple-system, sans-serif';
+  x.fillText(String(barber.name || 'Profissional').trim().slice(0, 24), W / 2, y);
+  x.fillStyle = 'rgba(255,255,255,0.85)';
+  x.font = '800 64px system-ui, -apple-system, sans-serif';
+  x.fillText('Agende seu próximo horário pelo app', W / 2, y + 100);
+  y += 170;
+
+  const q = 860;
+  const qr = await loadImg(`https://api.qrserver.com/v1/create-qr-code/?size=${q}x${q}&margin=0&data=${encodeURIComponent(url)}`);
+  const qx = (W - q) / 2, qy = y + 70;
+  x.fillStyle = '#ffffff';
+  x.shadowColor = 'rgba(0,0,0,0.35)'; x.shadowBlur = 60; x.shadowOffsetY = 20;
+  x.beginPath(); x.roundRect ? x.roundRect(qx - 70, qy - 70, q + 140, q + 140, 70) : x.rect(qx - 70, qy - 70, q + 140, q + 140); x.fill();
+  x.shadowColor = 'transparent'; x.shadowBlur = 0; x.shadowOffsetY = 0;
+  x.drawImage(qr, qx, qy, q, q);
+  y = qy + q + 200;
+
+  x.fillStyle = '#ffffff';
+  x.font = '900 78px system-ui, -apple-system, sans-serif';
+  x.fillText('📷 Aponte a câmera do celular', W / 2, y);
+  x.fillStyle = 'rgba(255,255,255,0.85)';
+  x.font = '700 54px system-ui, -apple-system, sans-serif';
+  x.fillText('Agende em segundos, ganhe moedas de desconto', W / 2, y + 100);
+  x.fillText('e fique sabendo quando abrir horário ✂️', W / 2, y + 170);
+  x.fillStyle = 'rgba(255,255,255,0.6)';
+  x.font = '700 46px system-ui, -apple-system, sans-serif';
+  x.fillText(url.replace(/^https?:\/\//, ''), W / 2, H - 90);
+
+  const dataUrl = c.toDataURL('image/png');
+  const nomeArq = `plaquinha-${slug}.png`;
+  const text = `Agende comigo pelo app: ${url}`;
+  try {
+    const blob = await (await fetch(dataUrl)).blob();
+    const file = new window.File([blob], nomeArq, { type: 'image/png' });
+    if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], text });
+      return;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+  }
+  showBuddySharePreview(dataUrl, text, nomeArq);
+};
+
+const PlaquinhaButton = ({ barber }) => {
+  const [busy, setBusy] = useState(false);
+  const gerar = async () => {
+    setBusy(true);
+    try { await gerarPlaquinha(barber); }
+    catch (e) { alert('Não foi possível gerar a plaquinha agora. Tente de novo.'); }
+    setBusy(false);
+  };
+  return (
+    <button onClick={gerar} disabled={busy}
+      className="w-full flex items-center gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-3 text-left active:scale-[0.98] transition-all disabled:opacity-60">
+      <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center flex-shrink-0 text-white">
+        {busy ? <Loader2 size={18} className="animate-spin"/> : <span className="text-lg">🪧</span>}
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="font-black text-slate-900 text-sm">Plaquinha com QR code</p>
+        <p className="text-[10px] font-bold text-slate-500">Imprima e cole no espelho: o cliente escaneia e já agenda com você</p>
+      </div>
+      <ChevronRight size={16} className="text-slate-400 flex-shrink-0"/>
+    </button>
+  );
 };
 
 const shareBuddyImage = async (svgEl, name) => {
@@ -5948,7 +6081,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
   const firstName = ((user?.name || '').split(' ')[0]) || 'Cliente';
   const showNav = ['home', 'search', 'wallet', 'history', 'chats'].includes(view);
   const stepTitles = ['Escolha o serviço', 'Escolha o profissional', 'Data e hora'];
-  const navTabs = ['home', 'search', 'chats', 'wallet', 'history'];
+  const navTabs = ['wallet', 'search', 'home', 'chats', 'history'];
   const navLabels = { home: 'Início', search: 'Buscar', chats: 'Chat', wallet: 'Moedas', history: 'Agenda' };
   const navIcons = { home: Home, search: Search, chats: MessageCircle, wallet: Gift, history: Calendar };
 
@@ -5970,7 +6103,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-24">
+    <div className="min-h-screen bg-slate-50 pb-36">
       <style>{`
         @keyframes cloudFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
         .cloud-float { animation: cloudFloat 4s ease-in-out infinite; }
@@ -6603,7 +6736,7 @@ const ClientApp = ({ user, barbers, onLogout, onBookingSubmit, appointments, onU
 
       {!user?.isGuest && <ClientBuddy user={user} apps={myApps} onBook={startBooking} bottomOffset={showNav ? 150 : 175}/>}
       {showNav && (
-        <BottomNavBar activeTab={view} setActiveTab={setView} tabs={navTabs} tabLabels={navLabels} tabIcons={navIcons}
+        <ArcNavBar activeTab={view} setActiveTab={setView} tabs={navTabs} tabLabels={navLabels} tabIcons={navIcons}
           badges={{ history: myApps.filter(a => a.status === 'pending').length, chats: unreadClientChats }} />
       )}
     </div>
@@ -9217,6 +9350,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
         {activeTab === 'home' && (
           <div className="space-y-6">
             {!isGuestBarber && <CopyLinkButton barber={effectiveUser} />}
+            {!isGuestBarber && <PlaquinhaButton barber={effectiveUser} />}
 
             {(() => {
               const now = new Date();
@@ -9827,6 +9961,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
             </section>
 
             {!isGuestBarber && <CopyLinkButton barber={effectiveUser} />}
+            {!isGuestBarber && <PlaquinhaButton barber={effectiveUser} />}
 
             {/* ── Agenda ── */}
             <section className="bg-white rounded-3xl border border-slate-200 overflow-hidden">
