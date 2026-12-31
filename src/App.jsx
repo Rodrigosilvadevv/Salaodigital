@@ -3746,7 +3746,7 @@ const TopProfessionalsSection = ({ barbers }) => {
 
 // ───────────── POP UP DE DOWNLOAD DO APP ─────────────
 const APP_STORE_URL = 'https://apps.apple.com/br/app/salao-digital/id6821454030';
-const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.barber.SalaoDigital';
+const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.rodrigosilva.salaodigital';
 
 const DownloadAppSheet = ({ open, onClose, title, subtitle }) => {
   const [visible, setVisible] = useState(false);
@@ -10628,7 +10628,7 @@ const BarberDashboard = ({ user, appointments, onUpdateStatus, onLogout, onUpdat
 // ─── /download: detecta Android/iOS e manda direto para a loja ───────────────
 const DownloadRedirectPage = () => {
   const IOS_URL = 'https://apps.apple.com/br/app/salao-digital/id6821454030';
-  const ANDROID_URL = 'https://play.google.com/store/apps/details?id=com.barber.SalaoDigital';
+  const ANDROID_URL = 'https://play.google.com/store/apps/details?id=com.rodrigosilva.salaodigital';
   const [fallback, setFallback] = useState(false);
 
   useEffect(() => {
